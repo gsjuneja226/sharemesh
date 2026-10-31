@@ -14,9 +14,11 @@ def db_conn():
     conn = psycopg2.connect(TEST_DB_URL, cursor_factory=RealDictCursor)
     conn.autocommit = True
 
-    schema_path = os.path.join(os.path.dirname(__file__), "backend", "schema.sql")
+    # Look for backend/schema.sql in repo root or current dir
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    schema_path = os.path.join(repo_root, "backend", "schema.sql")
     if os.path.exists(schema_path):
-        with open(schema_path) as f:
+        with open(schema_path, "r", encoding="utf-8") as f:
             with conn.cursor() as cur:
                 cur.execute(f.read())
 
@@ -40,7 +42,7 @@ def r():
 
 @pytest.fixture
 def submitter_token(db_conn):
-    from backend.services.auth_service import create_user_token
+    from services.auth_service import create_user_token
     with db_conn.cursor() as cur:
         cur.execute("""
             INSERT INTO users (email, role) VALUES ('student@campus.edu','submitter')
@@ -52,7 +54,7 @@ def submitter_token(db_conn):
 
 @pytest.fixture
 def contributor_token(db_conn):
-    from backend.services.auth_service import create_user_token
+    from services.auth_service import create_user_token
     with db_conn.cursor() as cur:
         cur.execute("""
             INSERT INTO users (email, role) VALUES ('contrib@campus.edu','contributor')
@@ -64,7 +66,7 @@ def contributor_token(db_conn):
 
 @pytest.fixture
 def node_token(db_conn, contributor_token):
-    from backend.services.auth_service import create_node_token
+    from services.auth_service import create_node_token
     with db_conn.cursor() as cur:
         cur.execute("""
             INSERT INTO users (email, role) VALUES ('contrib@campus.edu','contributor')

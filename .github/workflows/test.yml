@@ -43,6 +43,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       JWT_SECRET: test-secret-for-ci-only
       RESULTS_DIR: /tmp/campushare_results
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
 
     steps:
       - uses: actions/checkout@v4
@@ -54,8 +55,9 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend dependencies
+      - name: Install dependencies
         run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
           cd backend
           pip install -r requirements.txt
           pip install pytest pytest-asyncio httpx
@@ -66,8 +68,7 @@ jobs:
 
       - name: Run tests
         run: |
-          export PYTHONPATH=$PYTHONPATH:$(pwd)/backend
-          pytest tests/ -v --tb=short -x
+          pytest tests/ -v --tb=short
 
       - name: Upload test results
         if: always()

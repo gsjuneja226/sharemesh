@@ -8,6 +8,8 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Only run deploy if Docker Hub credentials have been configured in repository secrets
+    if: "${{ secrets.DOCKER_USERNAME != '' && secrets.DOCKER_TOKEN != '' }}"
     needs: []
 
     steps:
