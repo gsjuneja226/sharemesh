@@ -43,3 +43,7 @@ results/
 test-results.xml
 htmlcov/
 .coverage
+
+output/
+
+demo/csv/DSA/

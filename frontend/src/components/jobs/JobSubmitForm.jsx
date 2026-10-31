@@ -1,31 +1,49 @@
-/**
- * Job Submission Form
- * ===================
- * The primary interface for dispatching containers to the grid.
- * 
- * Features:
- * - Resource Presets: Pre-configured CPU/Memory profiles (Light, Standard, Heavy).
- * - Parallel Orchestration: Option to split jobs into shards for multi-node execution.
- * - Live Templates: Real-time code previews for Dockerfiles and shard mapping.
- * - Advanced Config: Fine-grained control over GPU, Timeouts, and Env Vars.
- */
-
-import React, { useState } from 'react'
-import { ChevronDownIcon, CubeIcon, Cog6ToothIcon, BoltIcon, ArrowPathIcon, ChevronRightIcon, ShieldCheckIcon, Squares2X2Icon, CheckCircleIcon } from '@heroicons/react/24/outline'
+import React, { useState, useRef } from 'react'
+import {
+  FileCode,
+  Box,
+  Cpu,
+  Settings,
+  ChevronRight,
+  ShieldCheck,
+  CheckCircle2,
+  UploadCloud,
+  Code2,
+  Sparkles,
+  X,
+  Layers,
+  Zap,
+  Check,
+} from 'lucide-react'
 import { Button, CodeBlock, Badge, Spinner } from '../ui/index'
 import { useSubmitJob } from '../../hooks/useJobs'
 
-// Reference template for a standard Job Dockerfile
-const DOCKERFILE_TEMPLATE = `FROM python:3.11-slim
-WORKDIR /job
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-COPY script.py .
-CMD ["python", "script.py"]
-# Write all outputs to /job/output/`
+const SAMPLE_SCRIPT = `# ShareMesh Distributed Compute Workload
+import os
+import time
 
-// Reference template for accessing shard variables in user scripts
-const SPLIT_VARS_TEMPLATE = `# For split jobs, read from env:
+print("[ShareMesh] Workload launched inside secure worker sandbox...")
+time.sleep(1)
+
+# Read distributed sharding parameters
+chunk_idx = os.environ.get("CHUNK_INDEX", "0")
+chunk_total = os.environ.get("CHUNK_TOTAL", "1")
+print(f"[ShareMesh] Computing shard {chunk_idx} of {chunk_total}")
+
+# Simulated mathematical computation
+data = [x ** 2 for x in range(25000)]
+total = sum(data)
+print(f"[ShareMesh] Processed {len(data)} calculations. Total: {total}")
+
+# Automatic artifact collection from /job/output
+os.makedirs("/job/output", exist_ok=True)
+with open("/job/output/results.txt", "w") as f:
+    f.write(f"Shard {chunk_idx} successfully completed.\\nAggregate Sum: {total}\\n")
+
+print("[ShareMesh] Execution complete. Results persisted to /job/output/results.txt")
+`
+
+const SPLIT_VARS_TEMPLATE = `# Distributed Sharding Environment Variables
 import os
 start = int(os.environ.get("CHUNK_START", 0))
 end   = int(os.environ.get("CHUNK_END", 100000))
@@ -33,303 +51,481 @@ idx   = int(os.environ.get("CHUNK_INDEX", 0))
 total = int(os.environ.get("CHUNK_TOTAL", 1))`
 
 export default function JobSubmitForm() {
-  // TanStack Mutation hook for job submission
   const { mutate: submit, isPending } = useSubmitJob()
+  const fileInputRef = useRef(null)
 
-  // Form State
+  // Mode Selection: 'script' vs 'docker'
+  const [mode, setMode] = useState('script')
+
+  // Script Mode State
+  const [scriptName, setScriptName] = useState('script.py')
+  const [scriptContent, setScriptContent] = useState('')
+  const baseImage = 'python:3.11-slim'
+
+  // Docker Mode State
   const [image, setImage] = useState('')
-  const [cpu, setCpu] = useState(2)
-  const [memory, setMemory] = useState('4g')
+
+  // Resources
+  const [cpu, setCpu] = useState(1)
+  const [memory, setMemory] = useState('2g')
   const [gpu, setGpu] = useState(false)
   const [timeout, setTimeoutVal] = useState(3600)
   const [numChunks, setNumChunks] = useState(4)
   const [strategy, setStrategy] = useState('distributed')
   const [advOpen, setAdvOpen] = useState(false)
   const [splitEnabled, setSplitEnabled] = useState(false)
-  const [preset, setPreset] = useState(1)
+  const [preset, setPreset] = useState(0)
 
-  // Pre-defined resource configurations
   const presets = [
-    { name: 'Light', cpu: 1, mem: '2g', desc: 'Web apps, scripts' },
-    { name: 'Standard', cpu: 4, mem: '8g', desc: 'CI/CD, API' },
-    { name: 'Heavy', cpu: 8, mem: '16g', desc: 'ML Training, Big Data' }
+    { name: 'Light', cpu: 1, mem: '2g', desc: 'Standard scripts, 4GB laptops' },
+    { name: 'Standard', cpu: 2, mem: '4g', desc: 'Data analytics, 8GB laptops' },
+    { name: 'Heavy', cpu: 4, mem: '8g', desc: 'Deep learning & large models' },
   ]
 
-  /**
-   * Constructs the final API payload based on form state and sharding options.
-   */
+  const handleFileChange = (file) => {
+    if (!file) return
+    setScriptName(file.name)
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      setScriptContent(e.target.result || '')
+    }
+    reader.readAsText(file)
+  }
+
+  const handleDrop = (e) => {
+    e.preventDefault()
+    const file = e.dataTransfer?.files?.[0]
+    if (file) handleFileChange(file)
+  }
+
+  const handlePresetSelect = (p, idx) => {
+    setCpu(p.cpu)
+    setMemory(p.mem)
+    setPreset(idx)
+  }
+
+  const loadSampleScript = () => {
+    setScriptName('sample_job.py')
+    setScriptContent(SAMPLE_SCRIPT)
+  }
+
+  const clearScript = () => {
+    setScriptContent('')
+    setScriptName('script.py')
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
   const handleSubmit = (e) => {
     e.preventDefault()
-    if (!image) return
-    const payload = {
-      image, cpu, memory, gpu,
-      timeout_seconds: timeout
+    const targetImage = mode === 'script' ? (baseImage || 'python:3.11-slim') : image.trim()
+
+    if (mode === 'script' && !scriptContent.trim()) {
+      alert('Please upload or write a Python script first!')
+      return
     }
-    // Inject splitting configuration if multi-node is enabled
+    if (mode === 'docker' && !targetImage) {
+      alert('Please enter a Docker container image name!')
+      return
+    }
+
+    const payload = {
+      image: targetImage,
+      cpu,
+      memory,
+      gpu,
+      timeout_seconds: timeout,
+    }
+
+    if (mode === 'script') {
+      payload.script_content = scriptContent
+      payload.script_name = scriptName || 'script.py'
+    }
+
     if (splitEnabled) {
       payload.split_by = { strategy, num_chunks: numChunks }
     }
+
     submit(payload)
   }
 
-  /**
-   * Quickly applies a preset configuration to the form state.
-   */
-  const applyPreset = (p, i) => {
-    setCpu(p.cpu)
-    setMemory(p.mem)
-    setPreset(i)
-  }
+  const isSubmitDisabled = isPending || (mode === 'script' ? !scriptContent.trim() : !image.trim())
 
   return (
-    <div className="max-w-6xl">
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-10">
-        <div className="space-y-10">
-          {/* Section: Core Container Identity */}
-          <div className="space-y-6">
-            <label className="block text-[11px] font-black uppercase tracking-[0.4em] text-slate-500 mb-2 px-1">Container Image</label>
-            <div className="relative group">
-              <div className="absolute inset-y-0 left-5 flex items-center pointer-events-none text-slate-500 group-focus-within:text-primary transition-colors">
-                <CubeIcon className="w-5 h-5" />
-              </div>
-              <input
-                type="text"
-                placeholder="e.g. library/ubuntu:latest"
-                value={image}
-                onChange={(e) => setImage(e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-3xl pl-14 pr-6 py-5 text-[15px] text-slate-900 placeholder-slate-400 focus:outline-none focus:border-primary/30 focus:ring-4 focus:ring-primary/5 transition-all font-mono shadow-sm"
-                required
-              />
-            </div>
+    <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-8">
+      <div className="space-y-6">
+        {/* Mode Switcher Tabs */}
+        <div className="p-1 rounded-xl bg-slate-100 border border-slate-200 flex gap-1">
+          <button
+            type="button"
+            onClick={() => setMode('script')}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold transition-all ${mode === 'script'
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
+          >
+            <FileCode size={16} className={mode === 'script' ? 'text-indigo-600' : 'text-slate-400'} />
+            <span>Upload Python Script</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('docker')}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold transition-all ${mode === 'docker'
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
+          >
+            <Box size={16} className={mode === 'docker' ? 'text-indigo-600' : 'text-slate-400'} />
+            <span>Custom Container Image</span>
+          </button>
+        </div>
 
-            {/* Section: Resource Profile */}
-            <div className="pt-8">
-              <label className="block text-[11px] font-black uppercase tracking-[0.4em] text-slate-500 mb-8 px-1">Resource Profile</label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {presets.map((p, i) => (
-                  <button
-                    key={p.name}
-                    type="button"
-                    onClick={() => applyPreset(p, i)}
-                    className={`relative flex flex-col p-6 rounded-3xl border transition-all text-left group overflow-hidden ${preset === i
-                      ? 'border-primary/50 bg-primary/5 shadow-none'
-                      : 'border-slate-200 bg-white hover:border-slate-300 shadow-sm'
-                      }`}
-                  >
-                    <div className={`absolute top-0 right-0 w-20 h-20 bg-primary/5 rounded-full -mr-10 -mt-10 transition-transform group-hover:scale-125 ${preset === i ? 'opacity-100' : 'opacity-0'}`} />
-                    <p className={`text-[15px] font-black tracking-tight mb-2 ${preset === i ? 'text-primary' : 'text-slate-500'}`}>
-                      {p.name}
-                    </p>
-                    <p className="text-[11px] text-slate-500 font-bold uppercase tracking-widest leading-none mb-4">{p.cpu} vCPU &bull; {p.mem}</p>
-                    <p className="text-[11px] text-slate-500 leading-relaxed font-medium">{p.desc}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Section: Parallel Orchestration (Sharding) */}
-          <div className="bg-slate-50 border border-slate-200 rounded-[2.5rem] p-10 shadow-sm relative overflow-hidden group">
-            <div className="absolute top-0 right-0 w-48 h-48 bg-primary/5 blur-[80px] rounded-full pointer-events-none group-hover:bg-primary/10 transition-colors" />
-
-            <div className="flex items-center justify-between mb-10">
+        {/* MODE A: Script Upload */}
+        {mode === 'script' && (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-[15px] font-black text-slate-900 uppercase tracking-tight">Parallel Orchestration</h3>
-                <p className="text-[11px] text-slate-500 font-bold uppercase tracking-widest mt-1">Multi-node execution</p>
+                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+                  Script Upload
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Code will execute securely inside an isolated sandbox on worker laptops.
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setSplitEnabled(!splitEnabled)}
-                className={`w-14 h-7 relative flex items-center rounded-full transition-all cursor-pointer border-2 ${splitEnabled ? 'bg-primary/20 border-primary/50' : 'bg-slate-200 border-slate-300'}`}
+                onClick={loadSampleScript}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-medium transition-colors"
               >
-                <span className={`absolute left-1 w-4 h-4 rounded-full transition-all shadow-xl ${splitEnabled ? 'translate-x-7 bg-primary shadow-none' : 'translate-x-0 bg-white'}`} />
+                <Sparkles size={13} />
+                <span>Load Sample Script</span>
               </button>
             </div>
 
-            <div className={`transition-all duration-700 ease-in-out overflow-hidden ${splitEnabled ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0 pointer-events-none scale-95'}`}>
-              <div className="space-y-10">
-                <div>
-                  <label className="flex items-center justify-between mb-6 group-hover:text-slate-900 transition-colors">
-                    <span className="text-[11px] font-black uppercase tracking-[0.3em] text-slate-500">Distribution Strategy</span>
-                    <Badge color={strategy === 'distributed' ? 'blue' : 'gray'}>{strategy}</Badge>
-                  </label>
-                  <div className="flex p-2 bg-slate-200 rounded-2xl border border-slate-300 shadow-inner">
-                    {['distributed', 'concentrated'].map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => setStrategy(val)}
-                        className={`flex-1 py-3 text-[11px] font-black uppercase tracking-widest rounded-xl transition-all ${strategy === val
-                          ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
-                          : 'text-slate-500 hover:text-slate-700'
-                          }`}
-                      >
-                        {val}
-                      </button>
-                    ))}
+            {/* Drag & Drop Upload Zone */}
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              className="border-2 border-dashed border-slate-200 hover:border-indigo-400 bg-white hover:bg-slate-50/50 rounded-xl p-8 text-center cursor-pointer transition-colors group"
+            >
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={(e) => handleFileChange(e.target.files?.[0])}
+                accept=".py,.sh,.txt,.csv"
+                className="hidden"
+              />
+              <div className="w-10 h-10 mx-auto rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center mb-2">
+                <UploadCloud size={20} />
+              </div>
+              <p className="text-sm font-medium text-slate-800">
+                Click to browse or drop your <span className="font-mono text-indigo-600 font-semibold">.py</span> script here
+              </p>
+              <p className="text-xs text-slate-400 mt-1">
+                Supports standalone Python files and automated tasks
+              </p>
+            </div>
+
+            {/* Script Editor / Code Preview */}
+            {scriptContent && (
+              <div className="bg-white rounded-xl p-4 border border-slate-200 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <Code2 size={16} className="text-indigo-600" />
+                    <input
+                      type="text"
+                      value={scriptName}
+                      onChange={(e) => setScriptName(e.target.value)}
+                      className="font-mono text-xs font-semibold text-slate-800 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      ({scriptContent.split('\n').length} lines)
+                    </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={clearScript}
+                    className="p-1 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors"
+                    title="Clear Script"
+                  >
+                    <X size={15} />
+                  </button>
                 </div>
 
-                <div>
-                  <label className="flex items-center justify-between mb-6">
-                    <span className="text-[11px] font-black uppercase tracking-[0.3em] text-slate-500">Target Shards</span>
-                    <span className="text-[11px] font-mono text-primary font-black tracking-tighter">{numChunks} CLUSTERS</span>
-                  </label>
-                  <div className="grid grid-cols-4 gap-4">
-                    {[2, 4, 8, 16].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => setNumChunks(n)}
-                        className={`h-14 rounded-2xl text-[13px] font-black transition-all border-2 ${numChunks === n
-                          ? 'border-primary/50 bg-primary/10 text-primary shadow-sm'
-                          : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'
-                          }`}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </div>
+                <textarea
+                  value={scriptContent}
+                  onChange={(e) => setScriptContent(e.target.value)}
+                  rows={9}
+                  className="w-full bg-slate-900 text-slate-200 rounded-lg p-3.5 font-mono text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/20 border border-slate-800 resize-y"
+                  placeholder="# Write or paste Python code here..."
+                />
+
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
+                  <span>
+                    Output artifacts saved in <code className="font-semibold text-slate-800 font-mono">/job/output/</code> are collected upon completion.
+                  </span>
                 </div>
               </div>
-            </div>
-          </div>
+            )}
 
-          {/* Section: Advanced Settings Toggle */}
-          <div className="border border-slate-200 rounded-3xl bg-slate-50 overflow-hidden transition-all duration-500 group">
+          </div>
+        )}
+
+        {/* MODE B: Docker Image */}
+        {mode === 'docker' && (
+          <div className="space-y-3 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
+              Container Image (Docker Hub / Registry)
+            </label>
+            <div className="relative">
+              <Box size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="e.g. python:3.11-slim or sharemesh/sharemesh-pytorch-job:latest"
+                value={image}
+                onChange={(e) => setImage(e.target.value)}
+                className="w-full clean-input rounded-lg pl-10 pr-3.5 py-2.5 text-xs font-mono"
+              />
+            </div>
+            <p className="text-xs text-slate-500">
+              Worker daemons will pull and run this container image inside a lightweight Docker bridge.
+            </p>
+          </div>
+        )}
+
+        {/* Resource Profile Selection */}
+        <div className="space-y-3 pt-2">
+          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600">
+            Hardware Allocation
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {presets.map((p, i) => (
+              <button
+                key={p.name}
+                type="button"
+                onClick={() => handlePresetSelect(p, i)}
+                className={`p-3.5 rounded-xl border text-left transition-all ${preset === i
+                  ? 'border-indigo-600 bg-indigo-50/50 shadow-sm'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className={`text-xs font-semibold ${preset === i ? 'text-indigo-900' : 'text-slate-800'}`}>
+                    {p.name}
+                  </span>
+                  {preset === i && <Check size={14} className="text-indigo-600" />}
+                </div>
+                <p className="text-xs font-mono font-medium text-indigo-700 mb-1">
+                  {p.cpu} CPU &bull; {p.mem} RAM
+                </p>
+                <p className="text-[11px] text-slate-500">{p.desc}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Distributed Sharding Toggle */}
+        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Layers size={16} className="text-indigo-600" />
+                <span>Distributed Parallel Sharding</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Partition job into parallel shards executed across multiple student laptops.
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => setAdvOpen(!advOpen)}
-              className="w-full flex items-center justify-between p-6 hover:bg-slate-100 transition-colors outline-none"
+              onClick={() => setSplitEnabled(!splitEnabled)}
+              className={`w-11 h-6 relative rounded-full transition-colors ${splitEnabled ? 'bg-indigo-600' : 'bg-slate-200'
+                }`}
             >
-              <div className="flex items-center gap-4">
-                <Cog6ToothIcon className={`w-5 h-5 ${advOpen ? 'text-primary-orange' : 'text-slate-500'}`} />
-                <span className="text-[12px] font-black uppercase tracking-[0.4em] text-slate-500 group-hover:text-slate-700 transition-colors">Advanced Orchestration</span>
-              </div>
-              <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-500 ${advOpen ? 'bg-primary-orange/10 rotate-180 shadow-inner' : 'bg-slate-200'}`}>
-                <ChevronDownIcon className={`w-5 h-5 ${advOpen ? 'text-primary-orange' : 'text-slate-500'}`} />
-              </div>
+              <span
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${splitEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+              />
             </button>
+          </div>
 
-            <div className={`transition-all duration-700 ease-in-out ${advOpen ? 'max-h-[600px] opacity-100 border-t border-slate-200' : 'max-h-0 opacity-0 pointer-events-none'}`}>
-              <div className="p-10 grid grid-cols-1 md:grid-cols-2 gap-10">
-                <div>
-                  <label className="block text-[11px] font-black uppercase tracking-[0.3em] text-slate-500 mb-6 px-1">Timeout Policy (sec)</label>
-                  <input
-                    type="number"
-                    value={timeout}
-                    onChange={(e) => setTimeoutVal(Number(e.target.value))}
-                    className="w-full bg-white border border-slate-200 rounded-2xl px-5 py-4 text-sm text-slate-900 focus:outline-none focus:border-primary-orange/30 transition-all font-mono shadow-sm"
-                  />
-                </div>
-                <div className="flex items-end">
-                  <div className="w-full">
-                    <label className="block text-[11px] font-black uppercase tracking-[0.3em] text-slate-500 mb-6 px-1">GPU Acceleration</label>
+          {splitEnabled && (
+            <div className="space-y-4 pt-4 border-t border-slate-100">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-2">
+                  Parallel Shard Count ({numChunks} Worker Nodes)
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {[2, 4, 8, 16].map((n) => (
                     <button
+                      key={n}
                       type="button"
-                      onClick={() => setGpu(!gpu)}
-                      className={`w-full h-[56px] rounded-2xl border-2 flex items-center justify-between px-6 transition-all ${gpu ? 'bg-primary-orange/10 border-primary-orange/30 text-primary-orange shadow-sm' : 'bg-white border-slate-200 text-slate-500 hover:border-slate-300'}`}
+                      onClick={() => setNumChunks(n)}
+                      className={`py-2 rounded-lg font-mono text-xs font-medium transition-colors border ${numChunks === n
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-300 font-semibold'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                        }`}
                     >
-                      <span className="text-[13px] font-black uppercase tracking-widest">Enable Compute</span>
-                      {gpu ? <CheckCircleIcon className="w-5 h-5" /> : <div className="w-5 h-5 rounded-full border-2 border-slate-300" />}
+                      {n} Shards
                     </button>
-                  </div>
+                  ))}
                 </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[11px] font-black uppercase tracking-[0.3em] text-slate-500 mb-6 px-1">Runtime Environment Inject (JSON)</label>
-                  <textarea
-                    placeholder='{"ENV_VAR": "value"}'
-                    className="w-full bg-white border border-slate-200 rounded-2xl px-6 py-5 text-[13px] text-slate-900 font-mono focus:outline-none focus:border-primary-orange/30 resize-none h-28 italic scrollbar-hide shadow-sm"
-                  />
+              </div>
+
+              {/* Shard Visualizer Preview */}
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
+                  <span>Estimated Speedup</span>
+                  <span className="text-emerald-700 font-semibold font-mono">~{(numChunks * 0.9).toFixed(1)}x Faster</span>
+                </div>
+                <div className="grid grid-cols-8 gap-1.5">
+                  {Array.from({ length: numChunks }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="h-6 rounded bg-indigo-100 border border-indigo-200 flex items-center justify-center text-[10px] font-mono text-indigo-700 font-medium"
+                    >
+                      #{i + 1}
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Sidebar: Status and Live Previews */}
-        <div className="space-y-8 lg:sticky lg:top-28 self-start">
-          {/* Submission Protocol Infographic */}
-          <div className="bg-slate-50 border border-slate-200 rounded-[2.5rem] p-8 shadow-sm relative overflow-hidden group">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 blur-[50px] rounded-full -mr-16 -mt-16" />
-            <h3 className="text-[13px] font-black text-slate-900 mb-8 flex items-center gap-4 uppercase tracking-[0.2em]">
-              <span className="w-2 h-2 rounded-full bg-primary shadow-[0_0_10px_#30A0E0] animate-pulse" />
-              Protocol
+        {/* Advanced Options Dropdown */}
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+          <button
+            type="button"
+            onClick={() => setAdvOpen(!advOpen)}
+            className="w-full flex items-center justify-between p-4 hover:bg-slate-50 transition-colors"
+          >
+            <div className="flex items-center gap-2">
+              <Settings size={15} className="text-slate-400" />
+              <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                Advanced Execution Settings
+              </span>
+            </div>
+            <span className="text-xs text-indigo-600 font-medium">
+              {advOpen ? 'Hide' : 'Expand'}
+            </span>
+          </button>
+
+          {advOpen && (
+            <div className="p-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/50">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Timeout TTL (Seconds)
+                </label>
+                <input
+                  type="number"
+                  value={timeout}
+                  onChange={(e) => setTimeoutVal(Number(e.target.value))}
+                  className="w-full clean-input rounded-lg px-3 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  GPU Acceleration
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setGpu(!gpu)}
+                  className={`w-full py-2 px-3 rounded-lg text-xs border transition-colors flex items-center justify-between ${gpu
+                    ? 'bg-purple-50 text-purple-700 border-purple-300 font-medium'
+                    : 'bg-white text-slate-600 border-slate-200'
+                    }`}
+                >
+                  <span>Request Dedicated GPU</span>
+                  {gpu && <Check size={14} className="text-purple-600" />}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right Column: Execution Summary & Submit CTA */}
+      <div className="space-y-5 lg:sticky lg:top-24 self-start">
+        <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+            <Zap size={16} className="text-indigo-600" />
+            <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+              Dispatch Summary
             </h3>
-            <div className="space-y-6">
-              {[
-                'Image resolution & verification',
-                'Distributed shard allocation',
-                'Sandboxed execution layer',
-                'Encrypted output retrieval',
-              ].map((step, i) => (
-                <div key={i} className="flex gap-4 items-start group/step">
-                  <div className="w-7 h-7 rounded-xl bg-white border border-slate-200 text-slate-500 text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5 group-hover/step:border-primary/50 group-hover/step:text-primary transition-all shadow-sm">
-                    0{i + 1}
-                  </div>
-                  <p className="text-[13px] text-slate-500 font-bold leading-relaxed group-hover/step:text-slate-700 transition-colors uppercase tracking-tight">
-                    {step}
-                  </p>
-                </div>
-              ))}
-            </div>
           </div>
 
-          {/* Dockerfile Preview */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between px-2">
-              <p className="text-[11px] font-black text-slate-500 uppercase tracking-[0.3em]">Runtime Config</p>
-              <Badge color="gray">Dockerfile</Badge>
-            </div>
-            <CodeBlock code={DOCKERFILE_TEMPLATE} language="dockerfile" />
+          <div className="space-y-3 text-xs">
+            {[
+              mode === 'script' ? 'Zero-trust script containerization' : 'Docker image resolution',
+              'Worker load balancer node assignment',
+              splitEnabled ? `Distributed execution across ${numChunks} nodes` : 'Single node container execution',
+              'Automatic result download from /job/output',
+            ].map((step, idx) => (
+              <div key={idx} className="flex items-start gap-2.5">
+                <span className="w-4 h-4 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center text-[10px] font-mono font-semibold shrink-0 mt-0.5">
+                  {idx + 1}
+                </span>
+                <p className="text-slate-600 leading-relaxed">{step}</p>
+              </div>
+            ))}
           </div>
 
-          {/* Shard Mapper Preview (Visible only when splitting is enabled) */}
-          <div className={`space-y-4 transition-all duration-700 ${splitEnabled ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}>
-            <div className="flex items-center justify-between px-2">
-              <p className="text-[11px] font-black text-primary uppercase tracking-[0.3em]">Shard Mapper</p>
-              <Badge color="blue">vGrid4</Badge>
+          <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
+            <div className="flex justify-between">
+              <span className="text-slate-500">Runtime</span>
+              <span className="font-semibold text-slate-800">
+                {mode === 'script' ? 'Python Script' : 'Custom Image'}
+              </span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Allocation</span>
+              <span className="font-medium text-slate-800 font-mono">
+                {cpu} CPU &bull; {memory} RAM
+              </span>
+            </div>
+            {splitEnabled && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Parallel</span>
+                <span className="font-medium text-emerald-700 font-mono">
+                  {numChunks} Shards
+                </span>
+              </div>
+            )}
+          </div>
+
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={isSubmitDisabled}
+            className="w-full py-2.5 text-xs font-semibold shadow-sm"
+          >
+            {isPending ? (
+              <span className="flex items-center gap-2">
+                <Spinner size="sm" />
+                <span>Submitting to Cluster...</span>
+              </span>
+            ) : (
+              <span className="flex items-center gap-2">
+                <span>Dispatch Workload</span>
+                <ChevronRight size={15} />
+              </span>
+            )}
+          </Button>
+        </div>
+
+        {/* Shard Template Preview */}
+        {splitEnabled && (
+          <div className="space-y-2">
+            <span className="text-[11px] text-slate-500 uppercase tracking-wider font-medium">
+              Distributed Environment Variables
+            </span>
             <CodeBlock code={SPLIT_VARS_TEMPLATE} language="python" />
           </div>
-
-          {/* Final Submission Button */}
-          <div className="pt-6">
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={isPending || !image}
-              className="w-full h-[72px] !rounded-[2rem] !text-[16px] !font-black uppercase tracking-[0.25em] !shadow-none hover:!shadow-none active:!scale-95 group relative overflow-hidden"
-            >
-              <div className="absolute inset-0 bg-primary group-hover:scale-110 transition-transform duration-700" />
-              <div className="relative z-10 flex items-center justify-center gap-4 text-white">
-                {isPending ? (
-                  <>
-                    <Spinner size="sm" />
-                    Wait...
-                  </>
-                ) : (
-                  <>
-                    Dispatch
-                    <ChevronRightIcon className="w-5 h-5 group-hover:translate-x-2 transition-transform duration-500" />
-                  </>
-                )}
-              </div>
-            </Button>
-            <div className="flex items-center justify-center gap-3 mt-6 text-slate-500">
-              <ShieldCheckIcon className="w-4 h-4" />
-              <p className="text-[10px] font-black uppercase tracking-[0.2em] opacity-60">Verified Cluster Node v4.2</p>
-            </div>
-          </div>
-        </div>
-      </form>
-
-      {/* Embedded styles for specific component behaviors */}
-      <style>{`
-         .custom-scrollbar::-webkit-scrollbar { width: 4px; }
-         .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-         .custom-scrollbar::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
-      `}</style>
-    </div>
+        )}
+      </div>
+    </form>
   )
 }

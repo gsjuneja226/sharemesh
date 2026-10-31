@@ -30,9 +30,11 @@ app = FastAPI(
 
 # Global CORS Configuration: 
 # Bridges the security gap between the API and the React frontend.
+# Automatically permits localhost, .local hostnames, and all local private network IPs (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|.*\.local|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -66,8 +68,8 @@ async def startup():
             except Exception as e:
                 print(f"[scheduler] error: {e}")
             
-            # Tick Interval: 10s to balance distribution latency and CPU usage.
-            time.sleep(10)
+            # Tick Interval: 2s for fast Chaos Monkey re-queue detection.
+            time.sleep(2)
 
     t = threading.Thread(target=run_scheduler, daemon=True)
     t.start()
@@ -89,3 +91,9 @@ app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 app.include_router(nodes.router, prefix="/nodes", tags=["nodes"])
 app.include_router(ws.router, tags=["websocket"])
+
+# Compatibility alias for direct /api/* callers
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
+app.include_router(nodes.router, prefix="/api/nodes", tags=["nodes"])
+

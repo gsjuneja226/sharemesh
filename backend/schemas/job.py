@@ -27,12 +27,15 @@ class JobCreate(BaseModel):
     """
     Schema for new job submissions from the 'Submit Job' form.
     """
-    image: str
+    image: Optional[str] = "python:3.11-slim"
     cpu: float = 1.0
     memory: str = "2g"
     gpu: bool = False
     timeout_seconds: int = 3600
     split_by: Optional[SplitBy] = None
+    script_content: Optional[str] = None
+    script_name: Optional[str] = "script.py"
+    env_vars: Optional[Dict[str, str]] = None
 
 
 class JobResponse(BaseModel):

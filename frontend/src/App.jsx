@@ -1,6 +1,6 @@
 /**
- * CampuShare Application Root
- * ===========================
+ * ShareMesh Application Root
+ * ==========================
  * The central orchestration point for the frontend ecosystem.
  * 
  * Responsibilities:
@@ -27,7 +27,7 @@ import { Spinner } from './components/ui/index'
 // TanStack Query Client: Handles caching, pre-fetching, and background synchronization.
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { 
+    queries: {
       retry: 1,           // Be conservative with retries to avoid backend flooding
       staleTime: 2000     // Consider data fresh for 2 seconds
     },
@@ -40,17 +40,16 @@ const queryClient = new QueryClient({
  */
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth()
-  
-  // Show a global loader while restoring the session from sessionStorage
-  if (loading) {
+
+  // Show a global loader while initializing the automatic session
+  if (loading || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Spinner size="lg" />
       </div>
     )
   }
-  
-  if (!user) return <Navigate to="/login" replace />
+
   return children
 }
 
@@ -59,31 +58,30 @@ function PrivateRoute({ children }) {
  * Defines the mapping between URLs and UI pages.
  */
 function AppRoutes() {
-  const { user } = useAuth()
   return (
     <Routes>
-      {/* Public: Authentication Entry Point */}
-      <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <LoginPage />} />
-      
+      {/* Public / Auth Entry Point: Redirects directly to Dashboard */}
+      <Route path="/login" element={<Navigate to="/dashboard" replace />} />
+
       {/* Protected: Main Application Shell */}
       <Route
         element={
           <PrivateRoute>
-             {/* The 'Layout' component provides the persistent Sidebar and Navbar */}
+            {/* The 'Layout' component provides the persistent Sidebar and Navbar */}
             <Layout />
           </PrivateRoute>
         }
       >
-        <Route path="/dashboard"     element={<DashboardPage />} />
-        <Route path="/submit"        element={<SubmitJobPage />} />
-        <Route path="/jobs"          element={<JobsPage />} />
-        <Route path="/jobs/:id"      element={<JobDetailPage />} />
-        <Route path="/contribute"    element={<ContributePage />} />
-        
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/submit" element={<SubmitJobPage />} />
+        <Route path="/jobs" element={<JobsPage />} />
+        <Route path="/jobs/:id" element={<JobDetailPage />} />
+        <Route path="/contribute" element={<ContributePage />} />
+
         {/* Index Redirection */}
-        <Route path="/"              element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
       </Route>
-      
+
       {/* Fallback: Catch-all for undefined routes */}
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

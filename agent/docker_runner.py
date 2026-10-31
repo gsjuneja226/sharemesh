@@ -6,13 +6,23 @@ Responsible for pulling images, creating volumes, running containers
 with resource limits, and streaming logs back to the scheduler.
 """
 
+import os
 import docker
 import requests
-from config import SCHEDULER_URL
+from config import SCHEDULER_URL, DOCKER_REGISTRY
 from heartbeat import HeartbeatThread
 
-# Initialize Docker client from host environment
-client = docker.from_env()
+# Docker client helper (safe against offline Docker Desktop at import time)
+_docker_client = None
+
+def get_docker_client():
+    global _docker_client
+    if _docker_client is None:
+        try:
+            _docker_client = docker.from_env()
+        except Exception as e:
+            raise RuntimeError(f"Cannot connect to Docker Desktop: {e}. Please ensure Docker Desktop is running.")
+    return _docker_client
 
 
 def run_job(job: dict, node_id: str, node_token: str):
@@ -34,6 +44,7 @@ def run_job(job: dict, node_id: str, node_token: str):
     Returns:
         tuple: (exit_code, container_object, volume_name)
     """
+    client = get_docker_client()
     image = job["image"]
     job_id = job["id"]
     volume_name = f"job_{job_id}_output"
@@ -48,13 +59,35 @@ def run_job(job: dict, node_id: str, node_token: str):
         print(f"[runner] Found local image: {image}")
     except docker.errors.ImageNotFound:
         print(f"[runner] Image not found locally, pulling {image} from registry...")
+        pulled = False
         try:
+            # Attempt 1: pull from Docker Hub as-is
             client.images.pull(image)
+            pulled = True
         except Exception as e:
-            if "manifest" in str(e).lower() or "platform" in str(e).lower():
+            err = str(e).lower()
+            if "manifest" in err or "platform" in err:
+                # Attempt 2: retry with explicit linux/amd64 platform
                 print(f"[runner] Native platform pull failed, retrying with platform='linux/amd64'...")
                 client.images.pull(image, platform="linux/amd64")
                 run_kwargs["platform"] = "linux/amd64"
+                pulled = True
+            elif "404" in err or "access denied" in err or "does not exist" in err or "not found" in err:
+                # Attempt 3: try private registry (e.g. 192.168.1.21:5000/<image>)
+                registry_image = f"{DOCKER_REGISTRY}/{image}"
+                print(f"[runner] Docker Hub pull failed, trying private registry: {registry_image}")
+                try:
+                    client.images.pull(registry_image)
+                    # Tag locally under the original name so container.run() resolves it
+                    img_obj = client.images.get(registry_image)
+                    img_obj.tag(image)
+                    pulled = True
+                    print(f"[runner] Pulled from private registry and tagged as {image}")
+                except Exception as e2:
+                    raise RuntimeError(
+                        f"Could not pull image '{image}' from Docker Hub or "
+                        f"private registry '{DOCKER_REGISTRY}': {e2}"
+                    ) from e2
             else:
                 print(f"[runner] Pull failed: {e}")
                 raise
@@ -76,14 +109,56 @@ def run_job(job: dict, node_id: str, node_token: str):
     container_command = None
 
     if env.get("SCRIPT_CONTENT"):
-        import tempfile
+        import tempfile, re
         script_name = env.get("SCRIPT_NAME", "script.py")
+        script_content = env["SCRIPT_CONTENT"]
         tmp_dir = tempfile.mkdtemp()
         tmp_script_file = os.path.join(tmp_dir, script_name)
         with open(tmp_script_file, "w", encoding="utf-8") as f:
-            f.write(env["SCRIPT_CONTENT"])
+            f.write(script_content)
         container_volumes[tmp_script_file] = {"bind": f"/job/{script_name}", "mode": "ro"}
-        container_command = ["sh", "-c", f"mkdir -p /job/output && python -u /job/{script_name} 2>&1 | tee /job/output/stdout.log"]
+
+        # --- Auto-detect packages to install ---
+        # Priority 1: explicit REQUIREMENTS env var (comma-separated) passed by scheduler
+        requirements = env.get("REQUIREMENTS", "").strip()
+
+        if not requirements:
+            # Priority 2: scan script imports and map to pip package names
+            _IMPORT_TO_PKG = {
+                "pandas": "pandas", "numpy": "numpy", "scipy": "scipy",
+                "sklearn": "scikit-learn", "matplotlib": "matplotlib",
+                "seaborn": "seaborn", "PIL": "Pillow", "cv2": "opencv-python-headless",
+                "tensorflow": "tensorflow", "torch": "torch", "torchvision": "torchvision",
+                "xgboost": "xgboost", "lightgbm": "lightgbm", "catboost": "catboost",
+                "requests": "requests", "bs4": "beautifulsoup4", "lxml": "lxml",
+                "sqlalchemy": "sqlalchemy", "psycopg2": "psycopg2-binary",
+                "openpyxl": "openpyxl", "xlrd": "xlrd", "pyarrow": "pyarrow",
+                "fastapi": "fastapi", "flask": "flask", "aiohttp": "aiohttp",
+                "tqdm": "tqdm", "rich": "rich", "click": "click",
+                "dotenv": "python-dotenv", "yaml": "pyyaml", "toml": "toml",
+            }
+            detected = []
+            for line in script_content.splitlines():
+                m = re.match(r"^\s*(?:import|from)\s+([a-zA-Z0-9_]+)", line)
+                if m:
+                    mod = m.group(1)
+                    if mod in _IMPORT_TO_PKG:
+                        pkg = _IMPORT_TO_PKG[mod]
+                        if pkg not in detected:
+                            detected.append(pkg)
+            requirements = " ".join(detected)
+
+        if requirements:
+            pip_cmd = f"pip install --quiet {requirements} && "
+            print(f"[runner] Will install packages in container: {requirements}")
+        else:
+            pip_cmd = ""
+
+        container_command = [
+            "sh", "-c",
+            f"mkdir -p /job/output && {pip_cmd}"
+            f"python -u /job/{script_name} 2>&1 | tee /job/output/stdout.log"
+        ]
         print(f"[runner] Injected uploaded script: {script_name}")
 
     try:

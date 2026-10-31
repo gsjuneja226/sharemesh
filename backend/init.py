@@ -114,6 +114,11 @@ CREATE TABLE IF NOT EXISTS results (
 CREATE INDEX IF NOT EXISTS idx_jobs_parent ON jobs(parent_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_user   ON jobs(user_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+
+-- Seed default contributor user for preconfigured worker node agents
+INSERT INTO users (id, email, role) 
+VALUES ('0ec6b751-4c5f-4200-91af-1ff780011c1c', 'node@campus.edu', 'contributor') 
+ON CONFLICT (id) DO NOTHING;
 """
 
 print(f"[init] Connecting to database at {db_url[:15]}...")

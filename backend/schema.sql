@@ -92,3 +92,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_status   ON jobs(status);
 -- Optimize telemetry history aggregation.
 CREATE INDEX IF NOT EXISTS idx_hb_node       ON heartbeats(node_id);
 CREATE INDEX IF NOT EXISTS idx_hb_recorded   ON heartbeats(recorded_at DESC);
+
+-- Seed default contributor user for preconfigured worker node agents
+INSERT INTO users (id, email, role) 
+VALUES ('0ec6b751-4c5f-4200-91af-1ff780011c1c', 'node@campus.edu', 'contributor') 
+ON CONFLICT (id) DO NOTHING;

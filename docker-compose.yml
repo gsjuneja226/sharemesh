@@ -22,12 +22,12 @@ services:
       POSTGRES_DB: campushare
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: secret
-    ports: ["5432:5432"]
+    ports: [ "5432:5432" ]
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/schema.sql:/docker-entrypoint-initdb.d/schema.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U admin -d campushare"]
+      test: [ "CMD-SHELL", "pg_isready -U admin -d campushare" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -36,9 +36,10 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    ports: ["6379:6379"]
+    command: redis-server --protected-mode no
+    ports: [ "6379:6379" ]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -48,7 +49,7 @@ services:
   registry:
     image: registry:2
     restart: unless-stopped
-    ports: ["5000:5000"]
+    ports: [ "5000:5000" ]
     volumes:
       - registry_data:/var/lib/registry
 
@@ -56,7 +57,7 @@ services:
   backend:
     build: ./backend
     restart: unless-stopped
-    ports: ["8000:8000"]
+    ports: [ "8000:8000" ]
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,12 +77,12 @@ services:
   frontend:
     build: ./frontend
     restart: unless-stopped
-    ports: ["3000:80"]
+    ports: [ "3000:80" ]
     depends_on:
       - backend
     environment:
-      - VITE_API_URL=http://localhost:8000
-      - VITE_WS_URL=ws://localhost:8000
+      - VITE_API_URL=
+      - VITE_WS_URL=
 
 volumes:
   postgres_data:

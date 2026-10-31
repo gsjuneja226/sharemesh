@@ -168,3 +168,29 @@ To incentivize high-uptime contributors, we are developing a **Payment Integrity
 ##  License
 
 Developed by the CampuShare team. Distributed under the **MIT License**.
+
+
+---
+
+## 🤖 AI and Open-Source Attribution
+
+Per the CT BuildFest 2.0 evaluation guidelines, the following table lists all third-party open-source components, libraries, APIs, and AI tools utilized in CampuShare. Every team member has reviewed this section and is prepared to explain AI-assisted modules during Q&A defense.
+
+| # | Name (provider) | Type | Version / model | Licence | Link | How we used it |
+|---|---|---|---|---|---|---|
+| **1** | **Google Gemini / Antigravity** | AI tool | Gemini 1.5 / Pro | Commercial | `deepmind.google` | Architecture planning, boilerplate drafting, troubleshooting edge cases; reviewed by team |
+| **2** | **FastAPI** | Open source | v0.109+ | MIT | `fastapi.tiangolo.com` | High-performance async backend, WebSockets, and REST API orchestration |
+| **3** | **Redis** | Open source | v7.0 | BSD-3-Clause | `redis.io` | Distributed FIFO job queues, live node heartbeats, and real-time message brokering |
+| **4** | **Docker Engine & SDK** | Open source | v24+ | Apache 2.0 | `docker.com` | Sandboxed execution of distributed workloads and container isolation on workers |
+| **5** | **React + Vite** | Open Source | React 18 / Vite 5 | MIT | `react.dev` | Real-time frontend web dashboard, cluster maps, and telemetry visualization |
+
+### 🎙️ Q&A Defense Guide: Explaining AI-Generated vs Human-Engineered Parts
+
+When judges ask: *"Which parts were generated with AI and how do you understand them?"*, present this clear breakdown:
+
+1. **AI-Assisted Scaffolding**:
+   - Used Google Gemini / Antigravity as an interactive pair-programmer to scaffold Pydantic schema boilerplates and suggest regex patterns for network IP detection.
+2. **Team-Engineered Distributed Logic**:
+   - **Chaos Monkey Self-Healing**: Hand-tuned the 25-second heartbeat threshold, orphan shard recovery query (`updated_at < NOW() - INTERVAL '25 seconds'`), and Redis queue re-push logic.
+   - **Speculative Execution**: Implemented straggler detection that calculates dynamic median sibling durations and duplicates slow chunks to idle nodes.
+   - **Hardware Sandboxing**: Configured Docker volume isolation and reverse-pull Redis polling (`BLPOP`) to prevent firewalls from blocking incoming traffic.

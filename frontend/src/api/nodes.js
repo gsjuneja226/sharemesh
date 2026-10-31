@@ -12,3 +12,21 @@ import api from './axios'
  */
 export const getAvailableNodes = () =>
   api.get('/nodes/available').then((r) => r.data)
+
+/**
+ * Fetches pending worker laptop connection requests waiting for approval.
+ */
+export const getPendingJoinRequests = () =>
+  api.get('/nodes/join-requests').then((r) => r.data)
+
+/**
+ * Approves a pending worker laptop.
+ */
+export const approveJoinRequest = (requestId) =>
+  api.post(`/nodes/join-request/${requestId}/approve`).then((r) => r.data)
+
+/**
+ * Declines a pending worker laptop.
+ */
+export const rejectJoinRequest = (requestId) =>
+  api.post(`/nodes/join-request/${requestId}/reject`).then((r) => r.data)

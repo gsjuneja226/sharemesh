@@ -44,9 +44,17 @@ def _job_to_dict(row) -> dict:
     d["node_id"] = str(d["node_id"]) if d.get("node_id") else None
     
     if d.get("created_at"):
-        d["created_at"] = d["created_at"].isoformat()
+        dt = d["created_at"]
+        if hasattr(dt, "tzinfo") and dt.tzinfo is None:
+            from datetime import timezone
+            dt = dt.replace(tzinfo=timezone.utc)
+        d["created_at"] = dt.isoformat()
     if d.get("updated_at"):
-        d["updated_at"] = d["updated_at"].isoformat()
+        dt = d["updated_at"]
+        if hasattr(dt, "tzinfo") and dt.tzinfo is None:
+            from datetime import timezone
+            dt = dt.replace(tzinfo=timezone.utc)
+        d["updated_at"] = dt.isoformat()
     return d
 
 
@@ -63,7 +71,7 @@ def admin_cleanup():
 @router.post("", response_model=JobResponse)
 def submit_job(
     body: JobCreate,
-    user: dict = Depends(require_role("submitter"))
+    user: dict = Depends(require_role("submitter", "contributor"))
 ):
     """
     Receives a new computational workload.
@@ -76,17 +84,25 @@ def submit_job(
     """
     os.makedirs(settings.RESULTS_DIR, exist_ok=True)
 
+    # Prepare environment variables and inject uploaded script if provided
+    base_env = dict(body.env_vars or {})
+    if body.script_content:
+        base_env["SCRIPT_CONTENT"] = body.script_content
+        base_env["SCRIPT_NAME"] = body.script_name or "script.py"
+
+    image_name = (body.image or "").strip() or "python:3.11-slim"
+
     if body.split_by:
         # 1. Parent Record: Serves as a container and aggregation point.
         parent = fetchone_returning("""
             INSERT INTO jobs (user_id, image, cpu, memory, gpu, timeout_seconds,
-                               status, split_strategy, total_chunks)
-            VALUES (%s,%s,%s,%s,%s,%s,'running',%s,%s)
+                               status, split_strategy, total_chunks, env_vars)
+            VALUES (%s,%s,%s,%s,%s,%s,'running',%s,%s,%s)
             RETURNING *
         """, (
-            user["id"], body.image, body.cpu, body.memory, body.gpu,
+            user["id"], image_name, body.cpu, body.memory, body.gpu,
             body.timeout_seconds, body.split_by.strategy,
-            body.split_by.num_chunks
+            body.split_by.num_chunks, json.dumps(base_env)
         ))
         parent_id = str(parent["id"])
 
@@ -94,6 +110,7 @@ def submit_job(
         chunks = compute_chunks(body.split_by.model_dump())
         
         for i, chunk_env in enumerate(chunks):
+            merged_env = {**base_env, **chunk_env}
             # Create child job record tied to the parent ID
             child = fetchone_returning("""
                 INSERT INTO jobs (user_id, parent_id, chunk_index, image, cpu,
@@ -102,14 +119,14 @@ def submit_job(
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s,%s)
                 RETURNING *
             """, (
-                user["id"], parent_id, i, body.image, body.cpu, body.memory,
-                body.gpu, body.timeout_seconds, json.dumps(chunk_env),
+                user["id"], parent_id, i, image_name, body.cpu, body.memory,
+                body.gpu, body.timeout_seconds, json.dumps(merged_env),
                 body.split_by.strategy, body.split_by.num_chunks
             ))
             
             # Dispatch: Make the work available to nodes
             child_dict = _job_to_dict(child)
-            child_dict["env_vars"] = chunk_env
+            child_dict["env_vars"] = merged_env
             push_job(child_dict)
 
         return JobResponse(
@@ -122,12 +139,13 @@ def submit_job(
     else:
         # Standalone Workload: Single execution unit
         job = fetchone_returning("""
-            INSERT INTO jobs (user_id, image, cpu, memory, gpu, timeout_seconds, status)
-            VALUES (%s,%s,%s,%s,%s,%s,'queued')
+            INSERT INTO jobs (user_id, image, cpu, memory, gpu, timeout_seconds, status, env_vars)
+            VALUES (%s,%s,%s,%s,%s,%s,'queued',%s)
             RETURNING *
-        """, (user["id"], body.image, body.cpu, body.memory, body.gpu, body.timeout_seconds))
+        """, (user["id"], image_name, body.cpu, body.memory, body.gpu, body.timeout_seconds, json.dumps(base_env)))
         
         job_dict = _job_to_dict(job)
+        job_dict["env_vars"] = base_env
         push_job(job_dict)
 
         return JobResponse(job_id=job_dict["id"], status="queued", is_split=False)
@@ -182,13 +200,15 @@ def get_job(job_id: str, user: dict = Depends(get_current_user)):
     # Enrich with chunk details if applicable
     if d.get("total_chunks"):
         chunks = fetchall("""
-            SELECT chunk_index, status, node_id, env_vars FROM jobs
+            SELECT chunk_index, status, node_id, env_vars, retry_count, queue_reason FROM jobs
             WHERE parent_id=%s ORDER BY chunk_index
         """, (d["id"],))
         d["chunks"] = [
             {"chunk_index": c["chunk_index"], "status": c["status"],
              "node_id": str(c["node_id"]) if c["node_id"] else None,
-             "params": c.get("env_vars") or {}}
+             "params": c.get("env_vars") or {},
+             "retry_count": c.get("retry_count", 0),
+             "queue_reason": c.get("queue_reason")}
             for c in (chunks or [])
         ]
     d["logs"] = get_logs(job_id)
@@ -205,18 +225,26 @@ def download_results(job_id: str, user: dict = Depends(get_current_user)):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
         
-    if str(job["user_id"]) != str(user["id"]):
+    if str(job["user_id"]) != str(user["id"]) and user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Access denied")
         
     if job["status"] != "done":
         raise HTTPException(status_code=404, detail="Results not ready yet")
         
     result = fetchone("SELECT * FROM results WHERE job_id=%s", (job_id,))
-    if not result or not os.path.exists(result["file_path"]):
-        raise HTTPException(status_code=404, detail="Result file not found on disk")
+    if not result:
+        raise HTTPException(status_code=404, detail="Result record not found")
+
+    file_path = result["file_path"]
+    if not os.path.exists(file_path):
+        candidate = os.path.join(settings.RESULTS_DIR, os.path.basename(os.path.dirname(file_path)), os.path.basename(file_path))
+        if os.path.exists(candidate):
+            file_path = candidate
+        else:
+            raise HTTPException(status_code=404, detail="Result file not found on disk")
         
     return FileResponse(
-        result["file_path"],
+        file_path,
         media_type="application/zip",
         filename=f"results_{job_id[:8]}.zip"
     )
@@ -285,11 +313,34 @@ async def complete_job(
 ):
     """
     Agent handover: Uploads the finished ZIP artifact from the compute node.
-    
+
     Lifecycle Trigger:
     If the job was part of a SHARDED parent, this checks if all siblings are done.
     If yes, it triggers the 'aggregator' service to merge them into one file.
+
+    ★ Speculative Execution Deduplication:
+    If this job was a speculative clone of an already-completed canonical shard,
+    or if a sibling speculative clone already won the race, we discard this result
+    gracefully so the parent aggregation is never triggered twice.
     """
+    # 0. ★ Speculative dedup guard: if this job is already done, discard duplicate result
+    existing = fetchone("SELECT status FROM jobs WHERE id=%s", (job_id,))
+    if existing and existing["status"] == "done":
+        return {"ok": True, "speculative": "discarded"}
+
+    # ★ Cancel any still-running speculative sibling clones for the same chunk
+    job_meta = fetchone("SELECT parent_id, chunk_index, queue_reason FROM jobs WHERE id=%s", (job_id,))
+    if job_meta and job_meta.get("parent_id"):
+        execute("""
+            UPDATE jobs SET status='failed',
+                queue_reason='speculative_cancelled_by_winner'
+            WHERE parent_id=%s
+              AND chunk_index=%s
+              AND id != %s
+              AND queue_reason='speculative_clone'
+              AND status IN ('queued','dispatched','running')
+        """, (str(job_meta["parent_id"]), job_meta["chunk_index"], job_id))
+
     # 1. Persist the shard artifact
     os.makedirs(f"{settings.RESULTS_DIR}/{job_id}", exist_ok=True)
     zip_path = f"{settings.RESULTS_DIR}/{job_id}/chunk_{chunk_index}.zip"
@@ -313,18 +364,28 @@ async def complete_job(
     job = fetchone("SELECT * FROM jobs WHERE id=%s", (job_id,))
     if job and job["parent_id"]:
         parent_id = str(job["parent_id"])
-        siblings = fetchall("SELECT status FROM jobs WHERE parent_id=%s", (parent_id,))
-        
+
+        # For aggregation with speculative clones: one "done" per chunk_index is enough
+        canonical_chunks = fetchall("""
+            SELECT DISTINCT ON (chunk_index) chunk_index, status
+            FROM jobs
+            WHERE parent_id=%s
+            ORDER BY chunk_index,
+                     CASE status WHEN 'done' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END
+        """, (parent_id,))
+
+        done_count = sum(1 for c in canonical_chunks if c["status"] == "done")
+
         # Sync UI state for individual shard completion
         await ws_manager.broadcast(parent_id, {
             "type": "chunk_done",
             "chunk_index": chunk_index,
-            "chunks_complete": sum(1 for s in siblings if s["status"] == "done"),
-            "total": len(siblings)
+            "chunks_complete": done_count,
+            "total": len(canonical_chunks)
         })
-        
-        # Are all parallel chunks in a terminal state?
-        all_done = all(s["status"] in ("done", "failed") for s in (siblings or []))
+
+        # Are all unique chunk_indices in a terminal state?
+        all_done = all(c["status"] in ("done", "failed") for c in canonical_chunks)
         if all_done:
             aggregate(parent_id)
     else:

@@ -1,7 +1,7 @@
 /**
  * Centralized API Client
  * ======================
- * Manages all outgoing HTTP traffic to the CampuShare backend.
+ * Manages all outgoing HTTP traffic to the ShareMesh backend.
  * 
  * Features:
  * - Base URL configuration via environment variables.
@@ -11,9 +11,16 @@
 
 import axios from 'axios'
 
+const getBaseUrl = () => {
+  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL
+  if (typeof window !== 'undefined' && window.location.hostname && window.location.hostname !== 'localhost') {
+    return `http://${window.location.hostname}:8000`
+  }
+  return 'http://localhost:8000'
+}
+
 const api = axios.create({
-  // Use VITE_API_URL if defined, otherwise fallback to the production cloud endpoint (Render).
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000',
+  baseURL: getBaseUrl(),
 })
 
 // Memory-persisted token reference
@@ -53,7 +60,9 @@ api.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401) {
       clearToken()
-      window.location.href = '/login'
+      sessionStorage.removeItem('cg_session')
+      localStorage.removeItem('cg_session')
+      window.location.href = '/dashboard'
     }
     return Promise.reject(err)
   }

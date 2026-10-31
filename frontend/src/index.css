@@ -1,108 +1,93 @@
-/**
- * Global Design & Styling System
- * =============================
- * Configures the fundamental visual tokens for the CampuShare dashboard.
- * Extends Tailwind CSS with project-specific utilities for status indicators 
- * and animations.
- *
- * Layers:
- * - Base: Core resets and typography.
- * - Components: Reusable pattern-level styles.
- * - Utilities: Status badges, pulse effects, and custom scrollbars.
- */
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+    color-scheme: light;
+  }
 
-  /* 
-   * Default body and typography settings.
-   * Applies the dark-themed glassmorphism tokens 
-   * defined in the Tailwind config.
-   */
   body {
-    @apply bg-bg-page text-text-primary font-sans;
+    @apply bg-slate-50 text-slate-900 font-sans antialiased;
     margin: 0;
     padding: 0;
     overflow-x: hidden;
+    min-height: 100vh;
+    background-color: #F8FAFC;
   }
 
-  html {
-    scroll-behavior: smooth;
-  }
-
-  /* 
-   * High-Precision Scrollbar Control
-   * Optimized for thin, dark-mode interfaces to maintain a premium look.
-   */
+  /* Clean, minimal light scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
 
   ::-webkit-scrollbar-track {
-    @apply bg-transparent;
+    background: transparent;
   }
 
   ::-webkit-scrollbar-thumb {
-    @apply bg-slate-200 rounded-full;
+    background: #CBD5E1;
+    border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-slate-300;
+    background: #94A3B8;
   }
 }
 
-@layer utilities {
-
-  /**
-   * Semantic Status Utility Classes
-   * Minimalistic standardizations for Job/Node states.
-   */
-  .status-queued {
-    @apply bg-status-queuedBg text-status-queuedText border border-status-queuedText/20;
+@layer components {
+  /* Minimal card surface */
+  .clean-card {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 0.75rem;
+    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.04), 0 1px 2px -1px rgb(0 0 0 / 0.02);
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .status-dispatched {
-    @apply bg-status-dispatchedBg text-status-dispatchedText border border-status-dispatchedText/30;
+  .clean-card:hover {
+    border-color: #CBD5E1;
   }
 
-  .status-running {
-    @apply bg-status-runningBg text-status-runningText border border-status-runningText/30;
+  /* Form inputs */
+  .clean-input {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    color: #0F172A;
+    transition: all 0.15s ease-in-out;
   }
 
-  .status-done {
-    @apply bg-status-doneBg text-status-doneText border border-status-doneText/50;
+  .clean-input:focus {
+    border-color: #6366F1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+    outline: none;
   }
 
-  .status-failed {
-    @apply bg-status-failedBg text-status-failedText border border-status-failedText/30 line-through decoration-status-failedText/50;
-  }
-
-  .status-expired {
-    @apply bg-status-expiredBg text-status-expiredText border border-status-expiredText/20 opacity-75;
-  }
-
-  /**
-   * Micro-interaction: Pulse Dot
-   * Used for 'Live' indicators on the dashboard and node monitoring.
-   */
-  .pulse-dot {
-    animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  /* Status badge styling */
+  .badge-pill {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium;
   }
 }
 
-/* Keyframe Animations */
-@keyframes pulse {
+/* Subtle pulse dot */
+.pulse-dot {
+  position: relative;
+}
+.pulse-dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 9999px;
+  background: inherit;
+  opacity: 0.4;
+  animation: ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
 
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.2;
+@keyframes ping {
+  75%, 100% {
+    transform: scale(2);
+    opacity: 0;
   }
 }

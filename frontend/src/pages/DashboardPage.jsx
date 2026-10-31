@@ -1,214 +1,228 @@
-import React, { useState, useEffect } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import React, { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ClockIcon, CheckCircleIcon, ArrowPathIcon, ChevronUpIcon, ChevronDownIcon } from '@heroicons/react/24/outline'
+import {
+  Cpu,
+  Server,
+  Zap,
+  CheckCircle2,
+  ArrowUpRight,
+  Plus,
+  Activity,
+  RefreshCw,
+} from 'lucide-react'
 import { AreaChart, Area, ResponsiveContainer } from 'recharts'
-import { motion } from 'framer-motion'
-import { useJobs, useSubmitJob } from '../hooks/useJobs'
+import { useJobs } from '../hooks/useJobs'
 import { useAvailableNodes } from '../hooks/useNodes'
 import { JobTable } from '../components/jobs/JobTable'
 import ClusterMap from '../components/charts/ClusterMap'
+import { useQueryClient } from '@tanstack/react-query'
 
-const generateSparklineData = (count, max) =>
-  Array.from({ length: count }).map((_, i) => ({
-    value: Math.max(10, Math.floor(Math.random() * max) + (i * 2))
-  }))
-
-const itemAnim = {
-  hidden: { opacity: 0, y: 20 },
-  visible: (custom) => ({
-    opacity: 1,
-    y: 0,
-    transition: { delay: custom, type: 'spring', stiffness: 100, damping: 15 }
-  })
-}
-
-function MetricCard({ title, value, subtext, color, data, borderClass, pulseValue, delay }) {
-  const displayValue = value || 0;
+function MetricDeckCard({ title, value, subtext, icon: Icon, trend, color, chartData, chartColor }) {
   return (
-    <motion.div 
-      custom={delay}
-      initial="hidden"
-      animate="visible"
-      variants={itemAnim}
-      className={`bg-white border border-slate-200 rounded-xl p-5 relative overflow-hidden group shadow-sm transition-all duration-300 w-48 h-[104px] shrink-0 ${borderClass}`}
-    >
-      {pulseValue && displayValue > 0 && (
-        <div className="absolute top-1/2 left-[20%] -translate-y-1/2 w-24 h-24 bg-primary/20 blur-[40px] rounded-full animate-pulse z-0 pointer-events-none" />
-      )}
-      <div className="relative z-10 flex flex-col h-full justify-between">
-        <h3 className="text-[11px] text-slate-500 uppercase tracking-[0.2em] font-bold mb-4">{title}</h3>
-        <div className="flex items-end justify-between">
-          <div className="flex items-baseline gap-1.5">
-            <div className={`text-[32px] font-bold leading-none tracking-tighter ${color}`}>
-              {displayValue}
-            </div>
-            {subtext && <p className="text-[9px] text-slate-500 tracking-wide uppercase font-bold">{subtext}</p>}
-          </div>
-          {data && (
-            <div className="w-[60px] h-[30px] opacity-80 mix-blend-screen -mb-1">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={data}>
-                  <defs>
-                    <linearGradient id={`color-${title}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <Area type="monotone" dataKey="value" stroke="#3B82F6" fillOpacity={1} fill={`url(#color-${title})`} isAnimationActive={false} strokeWidth={2} />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+    <div className="bg-white border border-slate-200/80 rounded-xl p-5 shadow-sm hover:border-slate-300 transition-colors">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs font-medium text-slate-500">
+          {title}
+        </span>
+        <div className={`w-8 h-8 rounded-lg ${color} flex items-center justify-center`}>
+          <Icon size={16} />
         </div>
       </div>
-    </motion.div>
-  )
-}
 
-function ActivityFeed({ jobs }) {
-  if (!jobs || jobs.length === 0) return (
-    <div className="text-[13px] text-slate-500 py-4 text-center italic border border-dashed border-slate-200 rounded-xl">No recent activity</div>
-  )
-  const events = jobs.slice(0, 5).map(j => ({
-    id: j.id,
-    desc: j.status === 'done' ? `Job completed` : j.status === 'running' ? `Job started` : j.status === 'failed' ? `Job failed` : `Job queued`,
-    time: j.created_at,
-    color: j.status === 'done' ? 'bg-green-500' : j.status === 'running' ? 'bg-primary-orange' : j.status === 'failed' ? 'bg-primary-red' : 'bg-zinc-500'
-  }))
-  return (
-    <div className="flex items-center gap-6 overflow-x-auto custom-scrollbar pb-2">
-      {events.map((event, i) => (
-        <div key={`${event.id}-${i}`} className="flex items-center gap-3 shrink-0">
-          <div className={`w-2 h-2 rounded-full ${event.color} shadow-[0_0_8px_currentColor]`} />
-          <div className="flex flex-col">
-            <p className="text-[12px] text-slate-900 font-medium">{event.desc}</p>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-primary font-mono tracking-tighter uppercase">{event.id.slice(0, 8)}</span>
-              <span className="text-[9px] text-slate-500 font-bold uppercase tracking-widest">{new Date(event.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-            </div>
+      <div className="flex items-baseline justify-between">
+        <div>
+          <div className="text-2xl font-bold text-slate-900 tracking-tight">
+            {value}
           </div>
-          {i !== events.length - 1 && <div className="w-8 h-px bg-slate-200 ml-3" />}
+          <div className="flex items-center gap-1.5 mt-1 text-xs">
+            {trend && (
+              <span className="text-emerald-700 font-medium">
+                {trend}
+              </span>
+            )}
+            <span className="text-slate-400">{subtext}</span>
+          </div>
         </div>
-      ))}
+
+        {chartData && (
+          <div className="w-20 h-9">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={chartData} margin={{ top: 0, right: 0, left: 0, bottom: 0 }}>
+                <Area
+                  type="monotone"
+                  dataKey="value"
+                  stroke={chartColor || '#6366F1'}
+                  strokeWidth={1.5}
+                  fill={chartColor || '#6366F1'}
+                  fillOpacity={0.12}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
 export default function DashboardPage() {
   const queryClient = useQueryClient()
-  const { data: jobs, isLoading: jobsLoading } = useJobs()
-  const { data: nodes, isLoading: nodesLoading } = useAvailableNodes()
-  const { mutate: submit } = useSubmitJob()
+  const { data: jobs = [], isLoading: jobsLoading } = useJobs()
+  const { data: nodes = [], isLoading: nodesLoading } = useAvailableNodes()
+  const [isRefreshing, setIsRefreshing] = useState(false)
 
-  const [isJobsExpanded, setIsJobsExpanded] = useState(true)
-
-  const total = jobs?.length || 0
-  const running = jobs?.filter((j) => j.status === 'running' || j.status === 'dispatched').length || 0
-  const completed = jobs?.filter((j) => j.status === 'done').length || 0
-  const activeNodes = nodes?.length || 0
-
-  const handleRetry = (job) => {
-    submit({
-      image: job.image, cpu: job.cpu, memory: job.memory, gpu: job.gpu, timeout_seconds: job.timeout_seconds,
-    })
+  const handleRefresh = async () => {
+    setIsRefreshing(true)
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['nodes'] }),
+    ])
+    setTimeout(() => setIsRefreshing(false), 500)
   }
 
-  const totalData = React.useMemo(() => generateSparklineData(14, 100), [])
+  // Calculate REAL cluster metrics (no mock fallbacks)
+  const activeJobs = useMemo(
+    () => jobs.filter((j) => j.status === 'running' || j.status === 'dispatched'),
+    [jobs]
+  )
+  const completedJobs = useMemo(
+    () => jobs.filter((j) => j.status === 'done'),
+    [jobs]
+  )
+  const onlineNodes = useMemo(() => {
+    if (!Array.isArray(nodes)) return []
+    return nodes
+  }, [nodes])
+
+  // Total actual RAM pooled from real connected nodes
+  const totalRamFormatted = useMemo(() => {
+    const totalMb = onlineNodes.reduce((acc, n) => acc + (n.total_ram_mb || 0), 0)
+    if (totalMb === 0) return '0 GB'
+    if (totalMb >= 1024) return `${(totalMb / 1024).toFixed(1)} GB`
+    return `${totalMb} MB`
+  }, [onlineNodes])
+
+  // Total actual CPU cores pooled
+  const totalCpuCores = useMemo(() => {
+    return onlineNodes.reduce((acc, n) => acc + (n.total_cpu || 1), 0)
+  }, [onlineNodes])
+
+  const recentJobs = useMemo(() => jobs.slice(0, 6), [jobs])
 
   return (
-    <div className="relative min-h-screen overflow-hidden">
-      {/* Background Layer Z-0 */}
-      <ClusterMap nodes={nodes} jobs={jobs} />
-
-      {/* Foreground Layer Z-10 */}
-      <div className="absolute inset-0 z-10 flex flex-col p-8 pointer-events-none">
-        
-        {/* Top Area: Overview Stats + Submit Button */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-6 pointer-events-auto">
-          <div className="flex items-center gap-4 overflow-x-auto pb-2 custom-scrollbar flex-1">
-            <MetricCard title="Total Jobs" value={total} color="text-slate-900" data={totalData} delay={0.1} />
-            <MetricCard title="Running Now" value={running} color="text-primary-orange" pulseValue={true} delay={0.2} />
-            <MetricCard title="Completed" value={completed} color="text-primary" delay={0.3} />
-            <MetricCard title="Active Nodes" value={activeNodes} color="text-primary" subtext="across network" delay={0.4} />
-          </div>
-          
-          <motion.div custom={0.5} initial="hidden" animate="visible" variants={itemAnim} className="shrink-0">
-            <Link
-              to="/submit"
-              className="inline-flex items-center justify-center px-8 py-3.5 text-[13px] font-black uppercase tracking-widest text-white transition-all bg-primary hover:bg-blue-600 rounded-xl shadow-[0_0_30px_rgba(59,130,246,0.2)] hover:shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:-translate-y-0.5 active:scale-95"
-            >
-              Dispatch Job
-            </Link>
-          </motion.div>
+    <div className="space-y-8">
+      {/* Page Title & Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/60">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+            Cluster Overview
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Real-time status of distributed workloads and active worker laptops
+          </p>
         </div>
 
-        {/* Middle Area: Recent Jobs */}
-        <div className="flex-1 flex items-center pointer-events-none mt-8">
-          <motion.div 
-            custom={0.6} initial="hidden" animate="visible" variants={itemAnim}
-            className={`bg-white/60 backdrop-blur-md border border-slate-200 shadow-sm overflow-hidden pointer-events-auto flex flex-col transition-all duration-500 ${isJobsExpanded ? 'w-[450px] rounded-2xl h-auto max-h-[500px]' : 'w-14 h-14 rounded-full cursor-pointer hover:bg-slate-100/60 justify-center items-center group'}`}
-            onClick={() => !isJobsExpanded && setIsJobsExpanded(true)}
-            title={!isJobsExpanded ? "Open Recent Jobs" : ""}
+        <div className="flex items-center gap-2 self-start sm:self-center">
+          <button
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-medium transition-colors shadow-sm"
           >
-            {isJobsExpanded ? (
-              <>
-                <div className="flex items-center justify-between px-6 py-5 border-b border-slate-200 bg-slate-50/50">
-                  <h2 className="text-[12px] font-black text-slate-500 uppercase tracking-[0.3em]">Recent Jobs</h2>
-                  <div className="flex items-center gap-4">
-                    <Link to="/jobs" className={`text-[10px] text-primary hover:text-white uppercase font-black tracking-widest transition-opacity ${isJobsExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
-                      View all &rarr;
-                    </Link>
-                    <button onClick={(e) => { e.stopPropagation(); setIsJobsExpanded(!isJobsExpanded); }} className="text-zinc-500 hover:text-slate-900 transition-colors">
-                      <ChevronUpIcon className="w-5 h-5" />
-                    </button>
-                  </div>
-                </div>
-                <div className={`overflow-y-auto custom-scrollbar transition-all duration-500 ease-in-out ${isJobsExpanded ? 'opacity-100 p-2' : 'opacity-0 h-0 p-0'}`}>
-                  {!jobsLoading && (!jobs || jobs.length === 0) ? (
-                    <div className="flex flex-col items-center justify-center py-12">
-                      <CheckCircleIcon className="w-8 h-8 text-slate-400 mb-4" />
-                      <p className="text-slate-900 font-bold text-[14px]">No recent jobs</p>
-                    </div>
-                  ) : (
-                    <JobTable jobs={jobs?.slice(0, 5)} loading={jobsLoading} onRetry={handleRetry} />
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="relative">
-                <ClockIcon className="w-6 h-6 text-zinc-400 group-hover:text-slate-900 transition-colors" />
-                {jobs?.length > 0 && (
-                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-primary rounded-full animate-pulse border-2 border-gray-900" />
-                )}
-              </div>
-            )}
-          </motion.div>
-        </div>
+            <RefreshCw size={13} className={isRefreshing ? 'animate-spin text-indigo-600' : ''} />
+            <span>Refresh</span>
+          </button>
 
-        {/* Bottom Area: System Activity */}
-        <motion.div 
-          custom={0.7} initial="hidden" animate="visible" variants={itemAnim}
-          className="w-full bg-white border border-slate-200 rounded-2xl shadow-sm pointer-events-auto mt-8 flex-shrink-0"
-        >
-          <div className="flex flex-col md:flex-row md:items-center px-6 py-5 gap-6">
-            <h2 className="text-[12px] font-black text-slate-500 uppercase tracking-[0.3em] shrink-0">System Activity</h2>
-            <div className="w-px h-8 bg-slate-200 hidden md:block" />
-            <div className="flex-1 overflow-hidden">
-              <ActivityFeed jobs={jobs} />
-            </div>
-          </div>
-        </motion.div>
-        
+          <Link
+            to="/submit"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors shadow-sm"
+          >
+            <Plus size={14} />
+            <span>Submit Job</span>
+          </Link>
+        </div>
       </div>
 
-      <style>{`
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.1); border-radius: 4px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.2); }
-      `}</style>
+      {/* Metric Cards Row (All real counts) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <MetricDeckCard
+          title="Active Workloads"
+          value={activeJobs.length}
+          subtext="in flight"
+          trend={activeJobs.length > 0 ? `${activeJobs.length} Running` : null}
+          icon={Activity}
+          color="bg-amber-50 text-amber-700"
+        />
+
+        <MetricDeckCard
+          title="Connected Laptops"
+          value={onlineNodes.length}
+          subtext={onlineNodes.length === 1 ? 'worker online' : 'workers online'}
+          trend={onlineNodes.length > 0 ? 'Live Telemetry' : 'None linked'}
+          icon={Server}
+          color="bg-indigo-50 text-indigo-700"
+        />
+
+        <MetricDeckCard
+          title="Completed Jobs"
+          value={completedJobs.length}
+          subtext="total executions"
+          icon={CheckCircle2}
+          color="bg-emerald-50 text-emerald-700"
+        />
+
+        <MetricDeckCard
+          title="Aggregated Compute"
+          value={totalRamFormatted}
+          subtext={onlineNodes.length > 0 ? `${totalCpuCores} CPU Cores Pooled` : 'Awaiting worker nodes'}
+          icon={Cpu}
+          color="bg-blue-50 text-blue-700"
+        />
+      </div>
+
+      {/* Topology Section (Strictly Real Data) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Network Topology & Compute Mesh
+          </h2>
+          <span className="text-xs text-slate-400">
+            Auto-polling every 3s
+          </span>
+        </div>
+        <ClusterMap nodes={onlineNodes} jobs={activeJobs} />
+      </div>
+
+      {/* Recent Jobs Section */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Recent Workloads
+            </h2>
+            <p className="text-xs text-slate-500">
+              Latest distributed computations across worker laptops
+            </p>
+          </div>
+          <Link
+            to="/jobs"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-800 transition-colors flex items-center gap-1"
+          >
+            <span>View All</span>
+            <ArrowUpRight size={13} />
+          </Link>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden shadow-sm">
+          <JobTable
+            jobs={recentJobs}
+            loading={jobsLoading}
+            onRetry={() => queryClient.invalidateQueries({ queryKey: ['jobs'] })}
+            onDelete={() => queryClient.invalidateQueries({ queryKey: ['jobs'] })}
+          />
+        </div>
+      </div>
     </div>
   )
 }
-

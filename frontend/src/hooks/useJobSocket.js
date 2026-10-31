@@ -27,7 +27,14 @@ export function useJobSocket(jobId) {
    */
   const connect = useCallback(() => {
     if (!jobId) return
-    const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8000'
+    const getWsUrl = () => {
+      if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL
+      if (typeof window !== 'undefined' && window.location.hostname && window.location.hostname !== 'localhost') {
+        return `ws://${window.location.hostname}:8000`
+      }
+      return 'ws://localhost:8000'
+    }
+    const wsUrl = getWsUrl()
     const url = `${wsUrl}/ws/jobs/${jobId}`
 
     ws.current = new WebSocket(url)

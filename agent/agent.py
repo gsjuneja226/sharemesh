@@ -24,7 +24,55 @@ from config import (
 )
 from docker_runner import run_job
 from result_collector import ship_result
-from gpu_detect import detect_gpu
+BEACON_PORT = 35353
+
+
+def discover_master_on_lan(timeout=2.5) -> dict | None:
+    """Listens on UDP port 35353 for Master broadcast beacons on the local Wi-Fi."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("", BEACON_PORT))
+        sock.settimeout(timeout)
+        start = time.time()
+        while time.time() - start < timeout:
+            try:
+                data, _ = sock.recvfrom(2048)
+                payload = json.loads(data.decode("utf-8"))
+                if payload.get("service") == "campushare-master":
+                    return payload
+            except socket.timeout:
+                break
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        sock.close()
+    return None
+
+
+def ensure_master_url(current_url: str) -> str:
+    """Verifies reachability of the current scheduler URL, auto-discovering if needed."""
+    try:
+        r = requests.get(f"{current_url}/health", timeout=2)
+        if r.status_code == 200:
+            return current_url
+    except Exception:
+        pass
+
+    print(f"[agent] Master at {current_url} unreachable. Scanning Wi-Fi for Master...")
+    beacon = discover_master_on_lan(timeout=3.0)
+    if beacon and beacon.get("scheduler_url"):
+        new_url = beacon["scheduler_url"]
+        new_redis = beacon.get("redis_url", "")
+        print(f"[agent] Auto-detected Master on Wi-Fi: {new_url}")
+        save_to_env("SCHEDULER_URL", new_url)
+        if new_redis:
+            save_to_env("REDIS_URL", new_redis)
+        return new_url
+
+    return current_url
 
 
 def register() -> tuple:
@@ -75,6 +123,7 @@ def main():
     Initializes the agent, handles registration if needed, starts the
     heartbeat thread, and enters the main job-polling loop.
     """
+    scheduler_url = ensure_master_url(SCHEDULER_URL)
     node_id = NODE_ID
     node_token = NODE_TOKEN
 
@@ -86,7 +135,7 @@ def main():
         node_id, node_token = register()
 
     print(f"[agent] Running. Node: {node_id}")
-    print(f"[agent] Scheduler: {SCHEDULER_URL}")
+    print(f"[agent] Scheduler: {scheduler_url}")
     print(f"[agent] Waiting for jobs on node:{node_id}:queue ...")
 
     import ssl as _ssl
@@ -97,6 +146,7 @@ def main():
 
     # Start idle heartbeat loop in background
     import threading
+    gpu = detect_gpu()
     def idle_heartbeat():
         while True:
             try:
@@ -107,14 +157,17 @@ def main():
                         "job_id": None,
                         "cpu_used_pct": psutil.cpu_percent(interval=1),
                         "ram_used_mb": psutil.virtual_memory().used // 1024 // 1024,
-                        "status": "idle"
+                        "status": "idle",
+                        "has_gpu": gpu.get("available", False),
+                        "gpu_model": gpu.get("model"),
+                        "gpu_vram_mb": gpu.get("vram_mb")
                     },
                     headers={"Authorization": f"Bearer {node_token}"},
                     timeout=5
                 )
             except Exception:
                 pass
-            time.sleep(30)  # every 30 seconds
+            time.sleep(3)   # every 3s — must be < HEARTBEAT_TTL_SECONDS (6s)
 
     hb_thread = threading.Thread(target=idle_heartbeat, daemon=True)
     hb_thread.start()

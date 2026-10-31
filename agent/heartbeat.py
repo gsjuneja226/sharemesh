@@ -59,7 +59,7 @@ class HeartbeatThread(threading.Thread):
                 print(f"[heartbeat] Failed to send: {e}")
             
             # Wait for 2 minutes or until stopped
-            self._stop_event.wait(120)
+            self._stop_event.wait(3)   # every 3s — must be < HEARTBEAT_TTL_SECONDS (6s)
 
     def stop(self):
         """

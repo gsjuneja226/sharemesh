@@ -1,33 +1,16 @@
-/**
- * Job History & Management Page
- * =============================
- * A dedicated view for browsing, filtering, and managing the full 
- * history of cluster workloads.
- * 
- * Features:
- * - Status Filtering: Categorize jobs by Active, Completed, or Failed.
- * - Workload Cloning: Retry unsuccessful or expired jobs with identical parameters.
- * - Global Search: Integrated via the shared JobTable component.
- */
-
-import React, { useState } from 'react'
+import React, { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { Plus } from 'lucide-react'
+import { Plus, Search, Layers, Zap, CheckCircle2, AlertCircle } from 'lucide-react'
 import { useJobs, useSubmitJob } from '../hooks/useJobs'
 import { JobTable } from '../components/jobs/JobTable'
 
 export default function JobsPage() {
   const { data: jobs, isLoading: jobsLoading } = useJobs()
   const { mutate: submit } = useSubmitJob()
-  
-  // Local UI state for filtering the main list
-  const [filter, setFilter] = useState('all')
 
-  /**
-   * Re-dispatches a job using the same container image and resource 
-   * requirements as a previous execution attempt.
-   */
+  const [filter, setFilter] = useState('all')
+  const [search, setSearch] = useState('')
+
   const handleRetry = (job) => {
     submit({
       image: job.image,
@@ -35,84 +18,128 @@ export default function JobsPage() {
       memory: job.memory,
       gpu: job.gpu,
       timeout_seconds: job.timeout_seconds,
-      ...(job.split_by ? { split_by: job.split_by } : {})
+      ...(job.split_by ? { split_by: job.split_by } : {}),
     })
   }
 
-  /**
-   * Logical filtering based on backend status strings.
-   */
-  const filteredJobs = jobs?.filter(job => {
-    if (filter === 'all') return true
-    // Active: Workloads currently occupying or waiting for a node
-    if (filter === 'active') return ['running', 'dispatched', 'pending'].includes(job.status)
-    // Completed: Successfully finalized terminal states
-    if (filter === 'completed') return job.status === 'done'
-    // Failed: Terminal error states or execution timeouts
-    if (filter === 'failed') return ['failed', 'expired'].includes(job.status)
-    return true
-  }) || []
+  const counts = useMemo(() => {
+    if (!jobs) return { all: 0, active: 0, completed: 0, failed: 0 }
+    return {
+      all: jobs.length,
+      active: jobs.filter((j) =>
+        ['running', 'dispatched', 'pending'].includes(j.status)
+      ).length,
+      completed: jobs.filter((j) => j.status === 'done').length,
+      failed: jobs.filter((j) => ['failed', 'expired'].includes(j.status)).length,
+    }
+  }, [jobs])
+
+  const filteredJobs = useMemo(() => {
+    if (!jobs) return []
+    return jobs.filter((job) => {
+      // Status filter
+      if (
+        filter === 'active' &&
+        !['running', 'dispatched', 'pending'].includes(job.status)
+      )
+        return false
+      if (filter === 'completed' && job.status !== 'done') return false
+      if (filter === 'failed' && !['failed', 'expired'].includes(job.status))
+        return false
+
+      // Search filter
+      if (search.trim()) {
+        const query = search.toLowerCase()
+        const matchesId = job.id?.toLowerCase().includes(query)
+        const matchesImage = job.image?.toLowerCase().includes(query)
+        if (!matchesId && !matchesImage) return false
+      }
+
+      return true
+    })
+  }, [jobs, filter, search])
+
+  const tabs = [
+    { key: 'all', label: 'All Jobs', count: counts.all, icon: Layers },
+    { key: 'active', label: 'Active', count: counts.active, icon: Zap },
+    { key: 'completed', label: 'Completed', count: counts.completed, icon: CheckCircle2 },
+    { key: 'failed', label: 'Failed', count: counts.failed, icon: AlertCircle },
+  ]
 
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-      className="space-y-10 pb-12 max-w-6xl mx-auto"
-    >
-      {/* Header: Statistics and Action Buttons */}
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1, duration: 0.5 }}
-        className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-slate-200 pb-8 relative overflow-hidden"
-      >
-        <div className="absolute right-0 top-0 w-32 h-32 bg-primary/5 blur-[50px] rounded-full pointer-events-none" />
+    <div className="space-y-6 pb-12">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
         <div>
-           <h1 className="text-3xl font-black text-slate-900 tracking-tighter uppercase italic">
-             Workload History
-             <span className="text-primary ml-1 inline-block animate-pulse text-2xl">_</span>
-           </h1>
-           <p className="text-[11px] text-zinc-500 mt-2 font-black uppercase tracking-[0.3em]">
-             {jobs?.length || 0} grid operations detected
-           </p>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+            Workload History
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Audit logs and execution records for all campus grid tasks
+          </p>
         </div>
+
         <Link
           to="/submit"
-          className="group relative inline-flex items-center gap-3 bg-primary px-8 py-3 rounded-full text-[13px] font-black uppercase tracking-widest text-white transition-all hover:scale-105 active:scale-95 shadow-2xl shadow-primary/20"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors shadow-sm self-start sm:self-center"
         >
-          <Plus size={18} />
-          Dispatch New Job
-          <div className="absolute inset-0 rounded-full bg-white opacity-0 group-hover:opacity-10 transition-opacity" />
+          <Plus size={14} />
+          <span>New Workload</span>
         </Link>
-      </motion.div>
+      </div>
 
-      {/* Filter Segmented Control */}
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2, duration: 0.5 }}
-        className="flex flex-wrap gap-3 bg-white p-1.5 rounded-[1.5rem] border border-slate-200 w-fit shadow-sm"
-      >
-        {['all', 'active', 'completed', 'failed'].map(f => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={`px-8 py-2.5 text-[11px] rounded-2xl font-black transition-all uppercase tracking-[0.2em] relative overflow-hidden ${
-              filter === f 
-                ? 'text-slate-900 bg-slate-50 border border-slate-200 shadow-sm' 
-                : 'text-slate-500 hover:text-slate-900'
-            }`}
-          >
-            {filter === f && (
-              <div className="absolute inset-0 bg-gradient-to-tr from-primary/20 via-transparent to-primary-orange/10 opacity-30" />
-            )}
-            <span className="relative z-10">{f}</span>
-          </button>
-        ))}
-      </motion.div>
+      {/* Filter Tabs and Search Bar */}
+      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+        {/* Tabs */}
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 text-xs overflow-x-auto">
+          {tabs.map((tab) => {
+            const Icon = tab.icon
+            const isSelected = filter === tab.key
+            return (
+              <button
+                key={tab.key}
+                onClick={() => setFilter(tab.key)}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${isSelected
+                    ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                  }`}
+              >
+                <Icon size={14} className={isSelected ? 'text-indigo-600' : 'text-slate-400'} />
+                <span>{tab.label}</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isSelected
+                      ? 'bg-indigo-50 text-indigo-700'
+                      : 'bg-slate-200/70 text-slate-600'
+                    }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
 
-      {/* Paginated / Scrollable Job List Container */}
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3, duration: 0.5 }}
-        className="bg-white/60 backdrop-blur-md rounded-[2.5rem] shadow-sm border border-slate-200 overflow-hidden"
-      >
-        <JobTable jobs={filteredJobs} loading={jobsLoading} onRetry={handleRetry} />
-      </motion.div>
-    </motion.div>
+        {/* Search */}
+        <div className="relative w-full md:w-72">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search by job ID or image..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full clean-input rounded-lg pl-9 pr-3.5 py-1.5 text-xs placeholder:text-slate-400"
+          />
+        </div>
+      </div>
+
+      {/* Table Card */}
+      <div className="bg-white border border-slate-200/80 rounded-xl overflow-hidden shadow-sm">
+        <JobTable
+          jobs={filteredJobs}
+          loading={jobsLoading}
+          onRetry={handleRetry}
+        />
+      </div>
+    </div>
   )
 }

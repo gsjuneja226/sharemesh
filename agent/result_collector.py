@@ -13,8 +13,17 @@ import requests
 import docker
 from config import SCHEDULER_URL
 
-# Docker client for container and volume management
-client = docker.from_env()
+# Docker client helper (safe against offline Docker Desktop at import time)
+_docker_client = None
+
+def get_docker_client():
+    global _docker_client
+    if _docker_client is None:
+        try:
+            _docker_client = docker.from_env()
+        except Exception as e:
+            raise RuntimeError(f"Cannot connect to Docker Desktop: {e}")
+    return _docker_client
 
 
 def ship_result(job: dict, exit_code: int, container, volume_name: str, node_token: str):

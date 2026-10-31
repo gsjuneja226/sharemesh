@@ -26,8 +26,10 @@ class Settings(BaseSettings):
     
     # Grid Heartbeat and Synchronization
     SCHEDULER_TICK_SECONDS: int = 2
-    # Threshold for considering a node 'offline' if no heartbeat is received
-    HEARTBEAT_TTL_SECONDS: int = 600
+    # Chaos Monkey: node declared dead after 6s of silence; self-healing triggers in ~1 tick
+    HEARTBEAT_TTL_SECONDS: int = 25
+    # Speculative Execution: clone shard when it is this many x slower than cluster median
+    SPECULATIVE_THRESHOLD: float = 2.5
     
     # Networking and Security
 

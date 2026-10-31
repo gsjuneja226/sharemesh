@@ -41,3 +41,23 @@ class HeartbeatPayload(BaseModel):
     cpu_used_pct: float
     ram_used_mb: int
     status: str = "idle"  # 'idle' or 'running'
+    has_gpu: Optional[bool] = None
+    gpu_model: Optional[str] = None
+    gpu_vram_mb: Optional[int] = None
+
+
+class JoinRequestCreate(BaseModel):
+    hostname: str
+    total_cpu: int
+    total_ram_mb: int
+    has_gpu: bool = False
+    gpu_model: Optional[str] = None
+    gpu_vram_mb: Optional[int] = None
+
+
+class JoinRequestStatus(BaseModel):
+    request_id: str
+    status: str  # 'pending', 'approved', 'rejected'
+    node_id: Optional[str] = None
+    node_token: Optional[str] = None
+    user_token: Optional[str] = None
