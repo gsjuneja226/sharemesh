@@ -2,7 +2,7 @@
 
 > **Building a supercomputer out of idle distributed hardware.**
 
-ShareMesh is a high-performance distributed computing platform designed to harness the collective idle power of students' laptops across a university campus. It allows researchers and students to submit heavy computational workloads (Python jobs, ML training, data processing) packaged as **Docker containers**, which are then intelligently dispatched to available laptops (nodes) in the network.
+ShareMesh is an enterprise-grade distributed computing platform engineered to aggregate and harness the collective idle compute capacity of desktop workstations, local servers, and employee endpoints across an organization's network infrastructure. It enables data science, engineering, and analytics teams to seamlessly dispatch intensive computational workloads—such as AI/ML model training, complex batch processing, automated test suites, and simulation pipelines—packaged as standardized Docker containers. ShareMesh intelligently routes and schedules these workloads to idle compute nodes, optimizing hardware return on investment (ROI) while dramatically reducing enterprise cloud infrastructure spend.
 
 ---
 
