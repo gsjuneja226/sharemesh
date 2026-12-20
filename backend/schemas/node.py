@@ -44,6 +44,7 @@ class HeartbeatPayload(BaseModel):
     has_gpu: Optional[bool] = None
     gpu_model: Optional[str] = None
     gpu_vram_mb: Optional[int] = None
+    ip_address: Optional[str] = None
 
 
 class JoinRequestCreate(BaseModel):

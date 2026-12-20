@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from config import settings
 from database import init_db
-from routers import auth, jobs, nodes, ws
+from routers import auth, jobs, nodes, ws, llm, workspace
 
 # Ensure the ephemeral artifact storage directory exists on the host
 os.makedirs(settings.RESULTS_DIR, exist_ok=True)
@@ -91,9 +91,13 @@ app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 app.include_router(nodes.router, prefix="/nodes", tags=["nodes"])
 app.include_router(ws.router, tags=["websocket"])
+app.include_router(llm.router, prefix="/llm", tags=["llm"])
+app.include_router(workspace.router, prefix="/workspace", tags=["workspace"])
 
 # Compatibility alias for direct /api/* callers
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
 app.include_router(nodes.router, prefix="/api/nodes", tags=["nodes"])
+app.include_router(llm.router, prefix="/api/llm", tags=["llm"])
+app.include_router(workspace.router, prefix="/api/workspace", tags=["workspace"])
 

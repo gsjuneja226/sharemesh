@@ -25,7 +25,7 @@ if current_dir not in sys.path:
 
 from config import save_to_env, ENV_FILE
 from gpu_detect import detect_gpu
-from docker_runner import run_job
+from docker_runner import run_job, run_llm_service
 from result_collector import ship_result
 
 # Theme setup: sleek dark theme with indigo accent matching CampuShare brand
@@ -718,6 +718,19 @@ class WorkerApp(ctk.CTk):
             self.log(f"Connecting to Redis broker at {redis_url} failed: {e}")
             self.log("Retrying in 5 seconds...")
 
+        def _get_local_ip(target_url: str) -> str:
+            try:
+                from urllib.parse import urlparse
+                host = urlparse(target_url).hostname or "8.8.8.8"
+                port = urlparse(target_url).port or 80
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.connect((host, port))
+                    return s.getsockname()[0]
+            except Exception:
+                return "127.0.0.1"
+
+        local_ip = _get_local_ip(url)
+
         # Start Heartbeat loop
         def _heartbeat():
             nonlocal url
@@ -734,13 +747,24 @@ class WorkerApp(ctk.CTk):
                             "status": "idle",
                             "has_gpu": self.gpu_info.get("available", False),
                             "gpu_model": self.gpu_info.get("model"),
-                            "gpu_vram_mb": self.gpu_info.get("vram_mb")
+                            "gpu_vram_mb": self.gpu_info.get("vram_mb"),
+                            "ip_address": local_ip
                         },
                         headers={"Authorization": f"Bearer {node_token}"},
                         timeout=5
                     )
                     if resp.status_code == 200:
                         fails = 0
+                    elif resp.status_code in (401, 404):
+                        self.log(f"⚠️ Master rejected heartbeat ({resp.status_code}). Clearing stale NODE_ID/NODE_TOKEN — please reconnect!")
+                        save_to_env("NODE_ID", "")
+                        save_to_env("NODE_TOKEN", "")
+                        self.node_id = ""
+                        self.node_token = ""
+                        self.after(0, self.stop_worker)
+                        return
+                    else:
+                        self.log(f"Heartbeat warning: HTTP {resp.status_code}")
                 except Exception:
                     fails += 1
                     if fails >= 2:
@@ -756,7 +780,7 @@ class WorkerApp(ctk.CTk):
                                 self.redis_url = b["redis_url"]
                                 save_to_env("REDIS_URL", self.redis_url)
                             fails = 0
-                time.sleep(20)
+                time.sleep(5)
 
         hb_t = threading.Thread(target=_heartbeat, daemon=True)
         hb_t.start()
@@ -773,21 +797,27 @@ class WorkerApp(ctk.CTk):
                 job_id = job["id"]
                 chunk = job.get("chunk_index", 0)
 
-                self.status_badge.configure(text="● RUNNING JOB", fg_color="#4338CA", text_color="#E0E7FF")
-                self.log(f"Job assigned: {job_id} (Chunk #{chunk})")
+                if job.get("job_type") in ("llm_rpc_worker", "llm_head"):
+                    self.status_badge.configure(text="● SERVING AI MODEL", fg_color="#4338CA", text_color="#E0E7FF")
+                    self.log(f"Starting AI cluster role: {job.get('job_type')}")
+                    run_llm_service(job, node_id, node_token, local_ip)
+                    self.log("AI cluster service stopped.")
+                else:
+                    self.status_badge.configure(text="● RUNNING JOB", fg_color="#4338CA", text_color="#E0E7FF")
+                    self.log(f"Job assigned: {job_id} (Chunk #{chunk})")
 
-                # Execute sandbox
-                exit_code, container, volume = run_job(job, node_id, node_token)
-                self.log(f"Container finished with exit code {exit_code}")
+                    # Execute sandbox
+                    exit_code, container, volume = run_job(job, node_id, node_token)
+                    self.log(f"Container finished with exit code {exit_code}")
 
-                # Ship outputs
-                ship_result(job, exit_code, container, volume, node_token)
-                self.log(f"Results delivered to Master for job {job_id}")
+                    # Ship outputs
+                    ship_result(job, exit_code, container, volume, node_token)
+                    self.log(f"Results delivered to Master for job {job_id}")
 
-                self.jobs_completed += 1
-                self.credits_earned += 100
-                self.stat_jobs.configure(text=f"Jobs Finished: {self.jobs_completed}")
-                self.stat_credits.configure(text=f"Power Credits: {self.credits_earned} pts")
+                    self.jobs_completed += 1
+                    self.credits_earned += 100
+                    self.stat_jobs.configure(text=f"Jobs Finished: {self.jobs_completed}")
+                    self.stat_credits.configure(text=f"Power Credits: {self.credits_earned} pts")
 
                 self.status_badge.configure(text="● ONLINE (IDLE)", fg_color="#065F46", text_color="#A7F3D0")
 

@@ -22,6 +22,8 @@ import SubmitJobPage from './pages/SubmitJobPage'
 import JobDetailPage from './pages/JobDetailPage'
 import ContributePage from './pages/ContributePage'
 import JobsPage from './pages/JobsPage'
+import AIClusterPage from './pages/AIClusterPage'
+import AIIDEPage from './pages/AIIDEPage'
 import { Spinner } from './components/ui/index'
 
 // TanStack Query Client: Handles caching, pre-fetching, and background synchronization.
@@ -77,6 +79,8 @@ function AppRoutes() {
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/jobs/:id" element={<JobDetailPage />} />
         <Route path="/contribute" element={<ContributePage />} />
+        <Route path="/ai" element={<AIClusterPage />} />
+        <Route path="/ide" element={<AIIDEPage />} />
 
         {/* Index Redirection */}
         <Route path="/" element={<Navigate to="/dashboard" replace />} />

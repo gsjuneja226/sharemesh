@@ -188,7 +188,7 @@ export default function DashboardPage() {
             Network Topology & Compute Mesh
           </h2>
           <span className="text-xs text-slate-400">
-            Auto-polling every 3s
+            Auto-polling every 10s
           </span>
         </div>
         <ClusterMap nodes={onlineNodes} jobs={activeJobs} />

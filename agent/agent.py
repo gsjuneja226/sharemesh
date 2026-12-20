@@ -22,7 +22,7 @@ from config import (
     SCHEDULER_URL, NODE_ID, NODE_TOKEN, USER_TOKEN,
     REDIS_URL, save_to_env
 )
-from docker_runner import run_job
+from docker_runner import run_job, run_llm_service
 from result_collector import ship_result
 BEACON_PORT = 35353
 
@@ -73,6 +73,19 @@ def ensure_master_url(current_url: str) -> str:
         return new_url
 
     return current_url
+
+
+def get_local_ip(target_url: str = "") -> str:
+    """Best-effort detection of this machine's LAN IP address."""
+    try:
+        from urllib.parse import urlparse
+        host = urlparse(target_url).hostname or "8.8.8.8"
+        port = urlparse(target_url).port or 80
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((host, port))
+            return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
 
 
 def register() -> tuple:
@@ -147,11 +160,13 @@ def main():
     # Start idle heartbeat loop in background
     import threading
     gpu = detect_gpu()
+    local_ip = get_local_ip(scheduler_url)
     def idle_heartbeat():
+        warned_auth = False
         while True:
             try:
-                requests.post(
-                    f"{SCHEDULER_URL}/nodes/heartbeat",
+                resp = requests.post(
+                    f"{scheduler_url}/nodes/heartbeat",
                     json={
                         "node_id": node_id,
                         "job_id": None,
@@ -160,14 +175,21 @@ def main():
                         "status": "idle",
                         "has_gpu": gpu.get("available", False),
                         "gpu_model": gpu.get("model"),
-                        "gpu_vram_mb": gpu.get("vram_mb")
+                        "gpu_vram_mb": gpu.get("vram_mb"),
+                        "ip_address": local_ip
                     },
                     headers={"Authorization": f"Bearer {node_token}"},
                     timeout=5
                 )
-            except Exception:
-                pass
-            time.sleep(3)   # every 3s — must be < HEARTBEAT_TTL_SECONDS (6s)
+                if resp.status_code in (401, 404) and not warned_auth:
+                    print(f"[agent] WARNING: Heartbeat rejected ({resp.status_code}). "
+                          f"NODE_ID/NODE_TOKEN in agent/.env may be from an old DB — clear them and restart worker.")
+                    warned_auth = True
+            except Exception as e:
+                if not warned_auth:
+                    print(f"[agent] Heartbeat error to {scheduler_url}: {e}")
+                    warned_auth = True
+            time.sleep(3)   # every 3s — must be < HEARTBEAT_TTL_SECONDS
 
     hb_thread = threading.Thread(target=idle_heartbeat, daemon=True)
     hb_thread.start()
@@ -186,12 +208,15 @@ def main():
             print(f"\n[agent] Job received: {job_id} (chunk {chunk})")
 
             try:
-                # Execute the job using the Docker runner
-                exit_code, container, volume_name = run_job(job, node_id, node_token)
-                print(f"[agent] Job {job_id} finished with exit code {exit_code}")
-                
-                # Upload logs and results to the scheduler
-                ship_result(job, exit_code, container, volume_name, node_token)
+                if job.get("job_type") in ("llm_rpc_worker", "llm_head"):
+                    run_llm_service(job, node_id, node_token, local_ip)
+                else:
+                    # Execute the job using the Docker runner
+                    exit_code, container, volume_name = run_job(job, node_id, node_token)
+                    print(f"[agent] Job {job_id} finished with exit code {exit_code}")
+                    
+                    # Upload logs and results to the scheduler
+                    ship_result(job, exit_code, container, volume_name, node_token)
             except Exception as e:
                 print(f"[agent] Job {job_id} error: {e}")
                 # Notify scheduler of job failure

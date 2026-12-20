@@ -88,19 +88,22 @@ def set_node_stats(node_id: str, cpu_pct: float, ram_mb: int, job_id: str = None
     })
 
 
-def register_node_heartbeat(node_id: str, ttl: int, cpu_pct: float, ram_mb: int, job_id: str = None):
+def register_node_heartbeat(node_id: str, ttl: int, cpu_pct: float, ram_mb: int, job_id: str = None, ip_address: str = None):
     """
     Atomic update of both presence and telemetry.
     Uses a Redis Pipeline to ensure consistency and minimize network round-trips.
     """
     r = get_redis()
-    pipe = r.pipeline()
-    pipe.setex(f"node:{node_id}:alive", ttl, "1")
-    pipe.hset(f"node:{node_id}:stats", mapping={
+    stats = {
         "cpu_used_pct": str(cpu_pct),
         "ram_used_mb": str(ram_mb),
         "job_id": job_id or ""
-    })
+    }
+    if ip_address:
+        stats["ip_address"] = ip_address
+    pipe = r.pipeline()
+    pipe.setex(f"node:{node_id}:alive", ttl, "1")
+    pipe.hset(f"node:{node_id}:stats", mapping=stats)
     pipe.execute()
 
 

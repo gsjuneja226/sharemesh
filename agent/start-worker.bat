@@ -1,83 +1,105 @@
 @echo off
-title ShareMesh Worker Launcher
+title CampuShare Worker Launcher
 color 0A
 cls
 
-:: Guarantee execution in the directory where this batch script lives
+:: ============================================================================
+::  EASY WORKER CONFIGURATION (Edit these before copying to another laptop)
+::  Leave MASTER_IP blank to enter it when prompted or auto-discover on Wi-Fi.
+:: ============================================================================
+set MASTER_IP=
+set SCHEDULER_PORT=8000
+set REDIS_PORT=6379
+set DOCKER_REGISTRY_PORT=5000
+set RESET_CREDENTIALS=0
+set HEADLESS_CLI=0
+:: ============================================================================
+
+if /I "%~1"=="--reset" set RESET_CREDENTIALS=1
+if /I "%~1"=="--cli" set HEADLESS_CLI=1
+if /I "%~2"=="--reset" set RESET_CREDENTIALS=1
+if /I "%~2"=="--cli" set HEADLESS_CLI=1
+
 cd /d "%~dp0"
 
 echo ==========================================================
-echo            LAUNCHING SHAREMESH WORKER NODE
+echo            LAUNCHING CAMPUSHARE WORKER NODE
 echo ==========================================================
 echo.
 
-:: 1. Find Python executable (supports 'python' and 'py')
+:: 1. Find Python
 set PYTHON_BIN=
 where python >nul 2>nul
-if %ERRORLEVEL% EQU 0 (
-    set PYTHON_BIN=python
-) else (
-    where py >nul 2>nul
-    if %ERRORLEVEL% EQU 0 (
-        set PYTHON_BIN=py
-    )
-)
-
+if %ERRORLEVEL% EQU 0 set PYTHON_BIN=python
 if "%PYTHON_BIN%"=="" (
-    echo [ERROR] Python was not found on this computer!
-    echo.
-    echo Please install Python 3.10+ from: https://www.python.org/downloads/
-    echo IMPORTANT: Make sure to check the box "Add Python to PATH" during install.
-    echo.
+    where py >nul 2>nul
+    if %ERRORLEVEL% EQU 0 set PYTHON_BIN=py
+)
+if "%PYTHON_BIN%"=="" (
+    echo [ERROR] Python 3.10+ not found in PATH.
+    echo Install from https://www.python.org/downloads/ and check "Add Python to PATH".
     pause
     exit /b 1
 )
 
-:: 2. Locate agent directory
-if exist "gui_agent.py" (
-    set AGENT_DIR=.
-) else if exist "agent\gui_agent.py" (
-    set AGENT_DIR=agent
-) else (
-    echo [ERROR] Could not find gui_agent.py in "%~dp0"!
-    echo Please ensure the agent files are present.
-    pause
-    exit /b 1
-)
-
-cd /d "%AGENT_DIR%"
-
-:: 3. Check / Install dependencies (--user prevents permission errors on non-admin PCs)
-%PYTHON_BIN% -c "import customtkinter, requests, psutil, zeroconf, docker" >nul 2>nul
-if %ERRORLEVEL% NEQ 0 (
-    echo [*] First-time setup on this computer: Installing required libraries...
-    echo [*] Running: %PYTHON_BIN% -m pip install --user -r requirements.txt
-    %PYTHON_BIN% -m pip install --user -r requirements.txt
-    if %ERRORLEVEL% NEQ 0 (
-        echo.
-        echo [WARNING] Pip install encountered an issue. Attempting to start anyway...
+:: 2. Locate agent files
+if not exist "gui_agent.py" (
+    if exist "agent\gui_agent.py" (
+        cd /d "agent"
+    ) else (
+        echo [ERROR] Could not find gui_agent.py in "%~dp0".
+        pause
+        exit /b 1
     )
 )
 
-:: 4. Verify GUI agent can initialize
-%PYTHON_BIN% -c "import gui_agent" >nul 2>nul
+:: 3. Prompt for Master IP if not set and .env does not exist yet (or is localhost)
+if "%MASTER_IP%"=="" (
+    if not exist ".env" (
+        echo [*] First-time setup on this laptop.
+        set /p MASTER_IP=Enter Master laptop Wi-Fi IP ^(or press Enter to auto-discover^): 
+    )
+)
+
+:: 4. Update .env cleanly
+set RESET_FLAG=
+if "%RESET_CREDENTIALS%"=="1" set RESET_FLAG=--reset
+%PYTHON_BIN% configure_env.py --env .env --master-ip "%MASTER_IP%" --scheduler-port "%SCHEDULER_PORT%" --redis-port "%REDIS_PORT%" --registry-port "%DOCKER_REGISTRY_PORT%" %RESET_FLAG%
 if %ERRORLEVEL% NEQ 0 (
-    echo.
-    echo [ERROR] Failed to start ShareMesh Worker. Diagnostic details:
-    echo ----------------------------------------------------------
-    %PYTHON_BIN% -c "import gui_agent"
-    echo ----------------------------------------------------------
-    echo.
-    echo Press any key to close...
-    pause >nul
+    echo [ERROR] Failed to configure .env
+    pause
     exit /b 1
 )
 
-:: 5. Launch Worker Desktop GUI
-echo [*] Starting ShareMesh Worker Desktop App...
-start "" pythonw gui_agent.py 2>nul || start "" %PYTHON_BIN% gui_agent.py
+if not "%MASTER_IP%"=="" echo [*] Master set to: http://%MASTER_IP%:%SCHEDULER_PORT%
+if "%RESET_CREDENTIALS%"=="1" echo [*] Old NODE_ID/NODE_TOKEN cleared.
 
-echo.
-echo Desktop app launched successfully! You can close this window.
-timeout /t 2 >nul
-exit
+:: 5. Check Docker Desktop
+docker info >nul 2>nul
+if %ERRORLEVEL% NEQ 0 (
+    echo [WARNING] Docker Desktop is not running. Start Docker Desktop before running jobs!
+    echo.
+)
+
+:: 6. Install Python dependencies if missing
+%PYTHON_BIN% -c "import customtkinter, requests, psutil, zeroconf, docker, dotenv" >nul 2>nul
+if %ERRORLEVEL% NEQ 0 (
+    echo [*] Installing required Python libraries...
+    %PYTHON_BIN% -m pip install --user -r requirements.txt
+)
+
+:: 7. Launch Worker
+if "%HEADLESS_CLI%"=="1" (
+    echo [*] Starting Worker in Headless CLI mode...
+    %PYTHON_BIN% agent.py
+    pause
+    exit /b %ERRORLEVEL%
+)
+
+echo [*] Starting CampuShare Worker GUI...
+%PYTHON_BIN% gui_agent.py
+if %ERRORLEVEL% NEQ 0 (
+    echo.
+    echo [ERROR] Worker exited with an error. Check the output above.
+    pause
+)

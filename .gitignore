@@ -37,6 +37,8 @@ agent/.env
 
 # Results / outputs
 results/
+workspaces/
+backend/workspaces/
 *.zip
 
 # Test artifacts

@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     # Grid Heartbeat and Synchronization
     SCHEDULER_TICK_SECONDS: int = 2
     # Chaos Monkey: node declared dead after 6s of silence; self-healing triggers in ~1 tick
-    HEARTBEAT_TTL_SECONDS: int = 25
+    HEARTBEAT_TTL_SECONDS: int = 45
     # Speculative Execution: clone shard when it is this many x slower than cluster median
     SPECULATIVE_THRESHOLD: float = 2.5
     

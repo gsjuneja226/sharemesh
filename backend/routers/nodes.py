@@ -12,7 +12,7 @@ Responsibilities:
 import uuid
 import time
 import json
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from schemas.node import (
     NodeRegister, NodeResponse, HeartbeatPayload,
     JoinRequestCreate, JoinRequestStatus
@@ -111,6 +111,7 @@ def get_available_nodes(user: dict = Depends(get_current_user)):
 @router.post("/heartbeat")
 async def heartbeat(
     body: HeartbeatPayload,
+    request: Request,
     node: dict = Depends(get_node_from_token)
 ):
     """
@@ -121,9 +122,11 @@ async def heartbeat(
     2. Logs the metric point in Postgres (history table).
     3. Broadcasts the raw metrics to any dashboard users watching the active Job.
     """
+    node_ip = body.ip_address or (request.client.host if request.client else None)
     # 1. High-speed lookup data (Redis)
     register_node_heartbeat(str(node["id"]), settings.HEARTBEAT_TTL_SECONDS, 
-                            body.cpu_used_pct, body.ram_used_mb, body.job_id)
+                            body.cpu_used_pct, body.ram_used_mb, body.job_id,
+                            ip_address=node_ip)
 
     # 1b. Dynamically update node hardware capabilities if newly detected
     if body.has_gpu is not None and (body.has_gpu != node.get("has_gpu") or not node.get("gpu_model")):

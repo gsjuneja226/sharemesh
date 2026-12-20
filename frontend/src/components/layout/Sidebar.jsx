@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Server,
   Zap,
+  Sparkles,
+  Code2,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useAvailableNodes } from '../../hooks/useNodes'
@@ -27,6 +29,8 @@ export default function Sidebar() {
     { to: '/submit', icon: PlusCircle, label: 'Submit Job' },
     { to: '/jobs', icon: Clock, label: 'Job History' },
     { to: '/contribute', icon: Cpu, label: 'Contribute Node' },
+    { to: '/ai', icon: Sparkles, label: 'AI Cluster' },
+    { to: '/ide', icon: Code2, label: 'AI IDE' },
   ]
 
   return (

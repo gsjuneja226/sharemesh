@@ -31,9 +31,9 @@ export function useAvailableNodes(options = {}) {
   return useQuery({
     queryKey: nodeKeys.available(),
     queryFn: getAvailableNodes,
-    refetchInterval: 3000, // Real-time poll every 3 seconds for live node telemetry
+    refetchInterval: 10000, // Poll every 10 seconds for live node telemetry
     refetchIntervalInBackground: true, // Keep telemetry live even when tab is backgrounded
-    staleTime: 1000,
+    staleTime: 5000,
     placeholderData: [], // Safe fallback to avoid undefined errors in consumers
     retry: 2,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 10000),

@@ -252,3 +252,261 @@ def _send_logs(job_id: str, node_token: str, lines: list):
     except Exception:
         # Logging failures are non-critical to job execution
         pass
+
+
+def _wait_for_port(host: str, port: int, timeout: float = 30.0) -> bool:
+    """Waits until a TCP port is accepting connections."""
+    import socket
+    import time
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=1.5):
+                return True
+        except Exception:
+            time.sleep(1.0)
+    return False
+
+
+def run_llm_service(job: dict, node_id: str, node_token: str, local_ip: str):
+    """
+    Runs a persistent llama.cpp RPC worker or llama-server head container
+    for distributed RAM-pooled LLM inference until the cluster is stopped.
+    """
+    import time
+    client = get_docker_client()
+    job_type = job["job_type"]
+    cluster_id = job["cluster_id"]
+    image = job.get("image", "ghcr.io/ggml-org/llama.cpp:full")
+    container_name = f"campushare_{job['id']}"
+
+    def _report_progress(msg: str):
+        try:
+            requests.post(
+                f"{SCHEDULER_URL}/llm/worker/progress",
+                json={"cluster_id": cluster_id, "node_id": node_id, "message": msg},
+                headers={"Authorization": f"Bearer {node_token}"},
+                timeout=3,
+            )
+        except Exception:
+            pass
+
+    try:
+        client.images.get(image)
+    except docker.errors.ImageNotFound:
+        print(f"[llm-runner] Pulling image {image}...")
+        _report_progress(f"Pulling Docker image ({image})...")
+        client.images.pull(image)
+
+    # Remove any leftover campushare_llm* containers so ports 8080/50052 are never blocked
+    try:
+        for old_c in client.containers.list(all=True, filters={"name": "campushare_llm"}):
+            print(f"[llm-runner] Removing stale container {old_c.name}...")
+            old_c.remove(force=True)
+    except Exception:
+        pass
+
+    client.volumes.create(name="campushare_llm_models")
+    volumes = {"campushare_llm_models": {"bind": "/models_cache", "mode": "rw"}}
+    llm_env = {"LLAMA_CACHE": "/models_cache"}
+
+    device_requests = []
+    if job.get("gpu"):
+        device_requests = [docker.types.DeviceRequest(count=-1, capabilities=[["gpu"]])]
+
+    if job_type == "llm_rpc_worker":
+        port = int(job.get("rpc_port", 50052))
+        role = "rpc_worker"
+        bin_lookup = (
+            "BIN=$(command -v rpc-server || command -v llama-rpc-server || ls /app/rpc-server /app/llama-rpc-server 2>/dev/null | head -n1); "
+            f"exec \"$BIN\" --host 0.0.0.0 --port {port}"
+        )
+        cmd = ["sh", "-c", bin_lookup]
+        ports = {f"{port}/tcp": port}
+    else:
+        port = int(job.get("server_port", 8080))
+        role = "head"
+        rpc_endpoints = job.get("rpc_endpoints") or []
+        for ep in rpc_endpoints:
+            ep_host, ep_port = ep.rsplit(":", 1)
+            print(f"[llm-runner] Waiting for RPC worker {ep}...")
+            _wait_for_port(ep_host, int(ep_port), timeout=25.0)
+
+        server_args = [
+            "--host", "0.0.0.0",
+            "--port", str(port),
+            "--ctx-size", str(job.get("ctx_size", 8192)),
+            "--hf-repo", job["hf_repo"],
+            "--embedding",
+        ]
+        if job.get("hf_file"):
+            server_args.extend(["--hf-file", job["hf_file"]])
+        if rpc_endpoints:
+            server_args.extend(["--rpc", ",".join(rpc_endpoints)])
+        if job.get("gpu"):
+            server_args.extend(["--n-gpu-layers", "99"])
+
+        import shlex
+        quoted_args = " ".join(shlex.quote(str(a)) for a in server_args)
+        bin_lookup = (
+            "BIN=$(command -v llama-server || ls /app/llama-server 2>/dev/null | head -n1); "
+            f"exec \"$BIN\" {quoted_args}"
+        )
+        cmd = ["sh", "-c", bin_lookup]
+        ports = {f"{port}/tcp": port}
+
+    print(f"[llm-runner] Starting {role} container '{container_name}' on port {port}...")
+    container = client.containers.run(
+        image=image,
+        name=container_name,
+        entrypoint=[],
+        command=cmd,
+        detach=True,
+        ports=ports,
+        mem_limit=job.get("memory", "4g"),
+        volumes=volumes,
+        environment=llm_env,
+        device_requests=device_requests,
+        remove=False,
+    )
+
+    try:
+        ready = False
+        if role == "rpc_worker":
+            ready = _wait_for_port("127.0.0.1", port, timeout=30.0)
+        else:
+            _report_progress(f"Downloading / loading {job.get('model', 'model')} into RAM...")
+            # Wait until llama-server finishes downloading/loading the model (/health -> 200)
+            deadline = time.time() + 600.0
+            while time.time() < deadline:
+                container.reload()
+                if container.status in ("exited", "dead"):
+                    print(f"[llm-runner] Head container {container_name} exited early (check RAM or logs).")
+                    break
+                try:
+                    hr = requests.get(f"http://127.0.0.1:{port}/health", timeout=2)
+                    if hr.status_code == 200:
+                        ready = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(2)
+
+        if not ready:
+            try:
+                tail = container.logs(tail=15).decode("utf-8", errors="replace").strip()
+            except Exception:
+                tail = "Container failed to become ready (possible OOM or model download error)."
+            try:
+                requests.post(
+                    f"{SCHEDULER_URL}/llm/worker/failed",
+                    json={"cluster_id": cluster_id, "node_id": node_id, "role": role, "error": tail[-400:]},
+                    headers={"Authorization": f"Bearer {node_token}"},
+                    timeout=5,
+                )
+            except Exception:
+                pass
+            return
+
+        requests.post(
+            f"{SCHEDULER_URL}/llm/worker/ready",
+            json={
+                "cluster_id": cluster_id,
+                "node_id": node_id,
+                "role": role,
+                "ip_address": local_ip,
+                "port": port,
+            },
+            headers={"Authorization": f"Bearer {node_token}"},
+            timeout=5,
+        )
+        print(f"[llm-runner] {role} is READY at {local_ip}:{port}")
+
+        redis_client = None
+        if role == "head":
+            try:
+                import json as _json
+                import ssl as _ssl
+                import redis as _redis_lib
+                from config import REDIS_URL
+                rk = {"decode_responses": True}
+                if REDIS_URL.startswith("rediss://"):
+                    rk["ssl_cert_reqs"] = _ssl.CERT_NONE
+                redis_client = _redis_lib.from_url(REDIS_URL, **rk)
+            except Exception as e:
+                print(f"[llm-runner] Redis bridge init skipped: {e}")
+
+        while True:
+            container.reload()
+            if container.status in ("exited", "dead"):
+                print(f"[llm-runner] Container {container_name} exited.")
+                try:
+                    tail = container.logs(tail=15).decode("utf-8", errors="replace").strip()
+                    requests.post(
+                        f"{SCHEDULER_URL}/llm/worker/failed",
+                        json={
+                            "cluster_id": cluster_id,
+                            "node_id": node_id,
+                            "role": role,
+                            "error": f"Container exited ({container.attrs.get('State', {}).get('ExitCode', '?')}): {tail[-300:]}",
+                        },
+                        headers={"Authorization": f"Bearer {node_token}"},
+                        timeout=5,
+                    )
+                except Exception:
+                    pass
+                break
+
+            # Handle any firewall-fallback chat requests relayed via Redis
+            if redis_client is not None:
+                try:
+                    item = redis_client.blpop(f"llm:cluster:{cluster_id}:chat_requests", timeout=2)
+                    if item:
+                        _, raw_req = item
+                        req_obj = _json.loads(raw_req)
+                        req_id = req_obj["req_id"]
+                        chat_payload = dict(req_obj["payload"])
+                        chat_payload["stream"] = False
+                        try:
+                            lr = requests.post(
+                                f"http://127.0.0.1:{port}/v1/chat/completions",
+                                json=chat_payload,
+                                timeout=240,
+                            )
+                            try:
+                                body_out = lr.json()
+                            except Exception:
+                                body_out = {"detail": lr.text}
+                            res_data = {"status_code": lr.status_code, "body": body_out}
+                        except Exception as ce:
+                            res_data = {"status_code": 502, "body": {"detail": str(ce)}}
+                        redis_client.rpush(
+                            f"llm:cluster:{cluster_id}:chat_response:{req_id}",
+                            _json.dumps(res_data),
+                        )
+                        redis_client.expire(f"llm:cluster:{cluster_id}:chat_response:{req_id}", 60)
+                        continue
+                except Exception:
+                    pass
+
+            try:
+                resp = requests.get(f"{SCHEDULER_URL}/llm/status", timeout=5)
+                if resp.status_code == 200:
+                    st = resp.json()
+                    if st.get("status") == "stopped" or st.get("cluster_id") != cluster_id:
+                        print("[llm-runner] Cluster stop signal received.")
+                        break
+            except Exception:
+                pass
+            if redis_client is None:
+                time.sleep(3)
+    finally:
+        try:
+            container.stop(timeout=5)
+        except Exception:
+            pass
+        try:
+            container.remove(force=True)
+        except Exception:
+            pass
+        print(f"[llm-runner] Cleaned up {container_name}.")
